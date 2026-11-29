@@ -1,6 +1,15 @@
 # Code Assistant
 
-Code Assistant is a coding agent that runs on your computer. Point it at a local project and ask it to read the code, make a change, or run tests. You can follow its work in the browser and review the test output and Git diff. The app is built with Next.js, React, TypeScript, and LangChain.
+**Code Assistant is a browser-based coding agent for local projects.** Start it on your computer and open a tab in your usual browser. Ask for a change, follow the agent's tool calls, and review the test results and Git diff on the same page.
+
+If you usually work with Codex or Claude Code through a desktop app or terminal, Code Assistant puts that local coding workflow in a browser tab. A service on your computer handles file access, Git operations, and tests. [Codex quickstart](https://learn.chatgpt.com/docs/quickstart) · [Claude Code desktop docs](https://code.claude.com/docs/en/desktop)
+
+## Why use Code Assistant?
+
+- **Try a full run before setting up a model.** The built-in demo runs a failing test, applies a fix, and runs the test again. You can inspect the actual test output and diff.
+- **Review a patch in the same tab.** Each Git conversation gets a separate worktree. Check the diff and test results next to the chat, then copy the patch to use in your own branch.
+- **Pick up where you left off.** Reopen a saved conversation to get back to its tool history and worktree. If the connection drops during a run, the page can recover missed events after reconnecting.
+- **Install extensions from chat.** Give the agent an MCP server or Skill source, then confirm the installation in chat. You can use the extension in your next message once installation succeeds.
 
 ## Quick start
 
@@ -49,7 +58,7 @@ Send `/skill` to see what's available. To pick a Skill, use its name, as in `/sk
 
 | Layer | Implementation |
 | --- | --- |
-| Web interface | Next.js App Router and React power the chat, tool log, and diff viewer. Replies support GitHub-flavored Markdown tables. [Workbench](app/workbench.tsx) |
+| Web interface | Next.js App Router, React, and TypeScript power the chat, tool log, and diff viewer. Replies support GitHub-flavored Markdown tables. [Workbench](app/workbench.tsx) |
 | Agent runtime | LangChain connects to the model. The app validates tool calls, runs them, and sends the results back to the model. It pauses when calls repeat or the turn is about to time out. [Runtime](lib/sessions.ts) |
 | Workspace tools | Each conversation gets a Git worktree or a local copy of the project. Built-in tools search and edit files, show diffs, and run the configured test command. [Workspace tools](lib/workspace.ts) |
 | Extensions | The official TypeScript MCP client discovers and calls enabled tools. The agent loads Skill instructions and supporting files as needed. [MCP](lib/mcp.ts) · [Skills](lib/skills.ts) |
