@@ -64,3 +64,7 @@ npm run typecheck
 npm run build
 npm start
 ```
+
+## License
+
+All rights to the original project code and documentation are reserved. Offering this project or a modified version as a paid website or other paid hosted service requires prior written permission. See [LICENSE](LICENSE).
