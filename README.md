@@ -1,6 +1,6 @@
 # Code Assistant
 
-Code Assistant is a local web-based coding agent built with Next.js, React, TypeScript, and LangChain. Give it a Git repository or a project folder and describe a task. It can inspect the code, apply a change in a separate workspace, run the project's configured tests, and show the resulting diff in the browser.
+Code Assistant is a coding agent that runs on your computer. Point it at a local project and ask it to read the code, make a change, or run tests. You can follow its work in the browser and review the test output and Git diff. The app is built with Next.js, React, TypeScript, and LangChain.
 
 ## Quick start
 
@@ -11,51 +11,51 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed in the terminal, usually [http://127.0.0.1:3000](http://127.0.0.1:3000). On Windows, you can also launch [start-local.cmd](start-local.cmd). The interface uses Simplified Chinese.
+Open the URL shown in the terminal, usually [http://127.0.0.1:3000](http://127.0.0.1:3000). On Windows, you can also double-click [start-local.cmd](start-local.cmd). The interface is in Simplified Chinese.
 
-To try the built-in demo, choose the example repository and send the suggested fix. The demo uses a scripted response to reproduce a failing test, apply a fix, and run the test again. It runs the Git and test commands locally, so you can inspect both test results and the diff without configuring a model.
+To try the demo, select the example repository and send the suggested bug-fix request. The demo follows a script that reproduces the failing test, applies a fix, and runs the test again. The Git commands and tests run locally, and you can review the results and diff before setting up a model.
 
 ## Connect a model and a project
 
-1. Open **Settings → Model Service**. Enter a model ID, the base URL of an OpenAI Chat Completions-compatible API, and an API key if the provider requires one. Use a model that supports tool calling for repository tasks.
-2. Select **New Project** in the sidebar and enter the absolute path to your project. To enable tests, enter a command as a JSON array, such as `["node", "--test"]`.
-3. Start a conversation from that project. Ask the agent to inspect or change the code, then expand the tool records and review the diff.
+1. Open **Settings → Model Service**. Choose a model with tool calling support. Enter the model ID, the base URL for an OpenAI Chat Completions API or compatible endpoint, and an API key if required.
+2. Click **New Project** in the sidebar and enter the full path to your project folder. To let the agent run tests, give it a command as a JSON array, such as `["node", "--test"]`.
+3. Start a conversation in the project. Ask the agent to inspect or change the code. Expand a tool call to see what happened, and open the review panel to see the diff.
 
-Git sessions start from the repository's `HEAD` and reuse a detached worktree for subsequent turns. For regular folders, the app creates a local snapshot and skips symbolic links, environment secret files, and common dependency caches. Install any required dependencies in the session workspace before asking the agent to run tests.
+Each Git conversation gets a detached worktree based on the repository's `HEAD`. Later messages in the same conversation use that worktree. For folders outside Git, the app makes a local copy and skips symbolic links, environment secrets, and common dependency caches. If your tests need dependencies, install them in the session workspace first.
 
-The review panel can copy the diff. Conversation events are stored as JSONL under `.agent-data/sessions/`. The worktree is available under `.agent-data/worktrees/<session-id>/` for further editing. Streaming reconnects can replay missing events using the last received event ID.
+Copy the diff from the review panel or continue editing in `.agent-data/worktrees/<session-id>/`. The app saves conversation events as JSONL in `.agent-data/sessions/`. If the stream drops, the browser can reconnect and pick up from the last event it received.
 
 ## MCP and Skills
 
-Use either a general or a project conversation to ask the agent to install an extension. For example:
+Ask the agent to install an MCP server or a Skill in any model-backed conversation. Try one of these requests:
 
 - Install the MCP service at `https://example.com/mcp`.
-- Install the MCP server from the npm package `@modelcontextprotocol/server-filesystem` for the directory I specify.
+- Install `@modelcontextprotocol/server-filesystem` for this directory.
 - Install the Skill from this public GitHub folder containing `SKILL.md`.
 
-The agent prepares an installation card with the source and, for MCP, the requested tools. Confirm the card to install. MCP services are checked before they are saved. A GitHub Skill folder is downloaded with its supporting files. A direct raw `SKILL.md` link installs that file alone. The extension is available on the next turn after a successful install.
+The agent shows the source and any requested MCP tools before installing the extension. Review the details and click **Confirm Install**. The app tests the MCP connection before saving the server. For a Skill, use a GitHub folder link to include supporting files or a raw `SKILL.md` link to install just that file. You can use the extension in your next message after the installation succeeds.
 
-You can also add servers manually under **Settings → MCP & Skills**. The app supports local stdio and remote Streamable HTTP. Use **Check Connection** to discover tools, then select the tools to expose to the model. For a service that requires a bearer token, set it in the local environment and provide the variable name in Settings.
+You can also add MCP servers in **Settings → MCP & Skills**. The app supports local stdio and remote Streamable HTTP. Click **Check Connection** to see the server's tools, then choose which ones the model can use. If a server requires a bearer token, set it as a local environment variable and enter the variable name in Settings.
 
-Send `/skill` to list available Skills, or `/skill review-diff Please review these changes` to select one by name. Personal Skills are stored in `.agent-data/skills/` by default. Project Skills can live under `.agents/skills/` or `.claude/skills/`. Each Skill lives in its own directory with a `SKILL.md` file containing a name, description, and instructions. The model sees the metadata first and loads the instructions and supporting text as needed.
+Send `/skill` to see what's available. To pick a Skill, use its name, as in `/skill review-diff Please review these changes`. The default directory for personal Skills is `.agent-data/skills/`. For a project Skill, place its folder under `.agents/skills/` or `.claude/skills/`. Give each Skill a `SKILL.md` file with a name, description, and instructions. The agent starts with the name and description, then loads the instructions and any supporting text it needs.
 
 ## Repository RAG and tracing
 
-**Repository RAG.** Under **Settings → PostgreSQL & Repository Search**, configure a PostgreSQL connection and an OpenAI-compatible embeddings API. Select a Git project and build its index. The index is tied to a commit. Retrieved snippets include repository paths and line numbers. Embeddings are stored in PostgreSQL as `real[]`, and cosine similarity is calculated in the app. The index supports up to 350 candidate files and 700 chunks, with up to five retrieved snippets added per turn.
+**Repository search (RAG).** In **Settings → PostgreSQL & Repository Search**, enter your PostgreSQL connection details and configure an OpenAI-compatible embeddings API. Choose a Git project and build the index for its current commit. Search results include file paths and line numbers. PostgreSQL stores embeddings as `real[]`, and the app ranks them by cosine similarity. The index considers up to 350 files and stores up to 700 chunks. A turn can include up to five retrieved snippets.
 
-**LangSmith tracing.** Register an Agent ID in LangSmith, then configure the same ID, region, environment, and API key under **Settings → LangSmith**. Tracing records model and tool names, timings, outcomes, retrieval counts, and provider-reported token usage. Message bodies, code, diffs, and test output are kept in the local conversation log.
+**LangSmith tracing.** Register an Agent ID in LangSmith, then enter it in **Settings → LangSmith** along with your region, environment, and API key. Traces include model and tool names, timings, outcomes, retrieval counts, and any token counts the provider reports. The app keeps message text, code, diffs, and test output in the local conversation log.
 
 ## Architecture
 
 | Layer | Implementation |
 | --- | --- |
-| Web workbench | Next.js App Router and React provide the chat, tool timeline, and diff review. Markdown replies support GitHub-flavored tables. [Workbench](app/workbench.tsx) |
-| Agent runtime | LangChain connects to the model. A custom loop validates tool calls, executes them, and returns the results to the model. It pauses on repetitive calls or when the turn approaches its time budget. [Runtime](lib/sessions.ts) |
-| Workspace tools | Git worktrees or local snapshots hold task changes. Built-in tools search and edit files, generate diffs, and run the user-configured test command. [Workspace tools](lib/workspace.ts) |
-| Extensions | The official TypeScript MCP client discovers and calls enabled tools. Skills supply instructions and supporting material on demand. [MCP](lib/mcp.ts) · [Skills](lib/skills.ts) |
-| Local state | JSONL stores conversation events. SSE streams them back to the browser and supports replay after a reconnect. [API routes](app/api/agent/) |
+| Web interface | Next.js App Router and React power the chat, tool log, and diff viewer. Replies support GitHub-flavored Markdown tables. [Workbench](app/workbench.tsx) |
+| Agent runtime | LangChain connects to the model. The app validates tool calls, runs them, and sends the results back to the model. It pauses when calls repeat or the turn is about to time out. [Runtime](lib/sessions.ts) |
+| Workspace tools | Each conversation gets a Git worktree or a local copy of the project. Built-in tools search and edit files, show diffs, and run the configured test command. [Workspace tools](lib/workspace.ts) |
+| Extensions | The official TypeScript MCP client discovers and calls enabled tools. The agent loads Skill instructions and supporting files as needed. [MCP](lib/mcp.ts) · [Skills](lib/skills.ts) |
+| Local state | The app saves events as JSONL and streams them to the browser over SSE. When the browser reconnects, it can recover missed events. [API routes](app/api/agent/) |
 
-The server listens on loopback by default. Test commands and stdio MCP servers run with the local service user's permissions. A worktree separates repository changes. Process permissions depend on the environment running the app. The configured model can receive conversation content, selected repository snippets, and tool results, so connect services and repositories you trust. Locally saved API keys and database connection strings are stored in plaintext in `.agent-data/settings.json`. Set `AGENT_DATA_DIR` to use another data directory.
+The server listens on localhost by default. Test commands and stdio MCP servers run under the account that starts the app. Worktrees keep each conversation's changes in a separate directory. Model requests can include chat messages, code snippets, and tool results. Any API keys and database connection strings you save are stored in plaintext in `.agent-data/settings.json`. Set `AGENT_DATA_DIR` to use a different directory.
 
 ## Build
 
@@ -67,4 +67,4 @@ npm start
 
 ## License
 
-All rights to the original project code and documentation are reserved. Offering this project or a modified version as a paid website or other paid hosted service requires prior written permission. See [LICENSE](LICENSE).
+All rights reserved. Get written permission from the copyright holder before using Code Assistant or a modified version to run a paid website or other paid hosted service. See [LICENSE](LICENSE).
