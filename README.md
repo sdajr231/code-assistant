@@ -67,4 +67,4 @@ npm start
 
 ## License
 
-All rights reserved. Get written permission from the copyright holder before using Code Assistant or a modified version to run a paid website or other paid hosted service. See [LICENSE](LICENSE).
+All rights reserved. Get permission from the copyright holder before using Code Assistant or a modified version to run a paid website or other paid hosted service. See [LICENSE](LICENSE).
