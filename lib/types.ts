@@ -1,5 +1,8 @@
 export type WorkspaceKind = "demo" | "repository";
 export type RunStatus = "idle" | "running" | "done" | "partial" | "failed" | "cancelled";
+export type TaskReview =
+  | { kind: "question"; question: string; reason: string; options: string[] }
+  | { kind: "plan"; goal: string; steps: string[]; assumptions: string[]; acceptance: string[]; tradeoff?: string };
 export type Project = {
   id: string;
   name: string;
@@ -16,6 +19,7 @@ type Content =
   | { type: "tool-start"; callId: string; tool: string; text: string }
   | { type: "tool-end"; callId: string; tool: string; text: string; ok: boolean }
   | { type: "install-request"; requestId: string; installation: ExtensionInstallation }
+  | { type: "task-review"; review: TaskReview }
   | { type: "install-result"; requestId: string; state: "installing" | "installed" | "failed" | "declined"; text: string }
   | { type: "diff"; patch: string; files: string[] };
 

@@ -4,6 +4,8 @@ Code Assistant is a coding agent that you run locally and use in your browser. L
 
 The interface supports **Simplified Chinese and English**. Switch languages under **Settings → General → Interface language**.
 
+If you have a rough idea, the assistant can help you pin down what to change before it starts editing.
+
 ## Getting started
 
 You need **Node.js 22.18 or later** and **Git**.
@@ -19,7 +21,7 @@ npm run dev
 
 The default address is [http://127.0.0.1:3000](http://127.0.0.1:3000). If that port is in use, open the address printed in the terminal.
 
-You can try the example repository from the home screen. Select **Fix a bug** and send the suggested request. The assistant reads the deduplication function, runs the failing test, fixes the bug that drops empty strings, and runs the test again. Expand the tool calls to see the test output, then open the review panel to see the changes. The demo follows a script, and the Git operations and tests run on your computer.
+Before you configure a model, the welcome screen offers **Set up a model** and **Try the demo**. To see a sample run, choose **Try the demo** and send the prefilled request. The built-in example fixes a deduplication bug, runs tests, and shows the diff.
 
 ## Projects and conversation history
 
@@ -39,13 +41,21 @@ Open **Settings** in the lower-left corner, fill in the **Model Service** settin
 | Model | The model ID from your provider. Repository tasks require a model that supports tool calling. |
 | API key | Leave it blank if your provider needs no authentication. To keep a saved key, leave the field empty. Enter a new key to replace it, or use the clear option to remove it. |
 
-New conversations use the configured model by default. Switch to the **Example Repository** whenever you want to run the demo. A new Git conversation starts from the repository's `HEAD` and keeps its own checkout for later messages. If the project needs third-party dependencies, install them in that checkout. Tests run under the account that starts the app. Use test commands and repositories you trust. Your model provider receives your messages and the repository excerpts the assistant reads for the task.
+New conversations use the configured model by default. A new Git conversation starts from the repository's `HEAD` and keeps its own checkout for later messages. If the project needs third-party dependencies, install them in that checkout. Tests run under the account that starts the app. Use test commands and repositories you trust. Your model provider receives your messages and the repository excerpts the assistant reads for the task.
 
 Settings are saved locally in `.agent-data/settings.json`. API keys and database connection strings are stored in plaintext in that file. The settings page shows whether credentials have been saved. Environment variables provide the initial settings, and settings saved in the browser take precedence after the first save.
 
 Copy the diff from the review panel, or open `.agent-data/worktrees/<session-id>` to inspect or edit the files yourself. You can find session IDs under `.agent-data/sessions/`. The app saves conversation events as JSONL. If the page reconnects, it uses event IDs to catch up on what it missed.
 
 The assistant can search filenames and contents, then read specific lines from up to eight files in one call. A turn may pause when it nears its time limit, when tool calls repeat, or when the model returns a tool marker the app can't execute. The app keeps the tool records and edits. Send `continue` in the same conversation to pick up with the recent tool results.
+
+## Clarify a request before editing
+
+Suppose your starting point is “Make the homepage better.” Enter that in a chat with your configured model and click **Clarify request**. The assistant can read the relevant code and ask a question that affects the plan. For example, “Would you rather improve the mobile layout or make it easier for new users to find their way around?” Pick a suggested answer or write your own.
+
+Once it has enough detail, the assistant proposes a goal, steps, assumptions, and acceptance checks. A mobile layout plan might focus on common screen widths and check for unwanted horizontal scrolling. The plan can also explain the trade-offs when there are several ways to make the change.
+
+Reply with changes to the proposal or click **Run this plan** to start editing. If you already know what you want to change, send the request as usual.
 
 ## Let the agent install extensions
 

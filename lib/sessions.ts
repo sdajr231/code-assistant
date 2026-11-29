@@ -2,14 +2,17 @@ import { EventEmitter } from "node:events";
 import { appendFile, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { defaultLanguage, translate, translateToolOutput, type Language } from "./i18n";
 import { installExtension, installationFromTool, installModelTools, isInstallTool } from "./installations";
 import { openMcpTools } from "./mcp";
 import { askModel, runDemo, workspaceModelTools, type Dialogue, type ToolCall, type ToolResult } from "./model";
 import { stripToolMarkup } from "./model-text";
 import { canIndex, retrieveRepositoryContext } from "./rag";
+import { isTaskReviewCall, parseTaskReviewCall, repositoryReadTools, taskReviewTools } from "./review-tools";
 import { dataRoot, environmentRepository, readSettings, type RepositorySettings, type RuntimeSettings } from "./settings";
 import { discoverSkills, skillCatalog, skillModelTools, useSkill } from "./skills";
+import { describeTaskReview, pendingTaskReview } from "./task-review";
 import { createAgentTrace, langSmithUploadError, traceOperation, uploadAgentTrace, withoutAutomaticTracing } from "./tracing";
 import { getPatch, openWorkspace, toolSchemas, useTool, type ToolName, type Workspace } from "./workspace";
 import type { AgentEvent, NewEvent, Project, RunStatus, SessionInfo, TraceUpload, WorkspaceKind } from "./types";
@@ -200,6 +203,13 @@ const systemPrompt = [
   "Request actions through the structured tool interface. Keep user-visible text free of tool protocol markup.",
 ].join(" ");
 
+const reviewInstructions = [
+  "For a concrete request, proceed without a planning detour. A short request can be clear.",
+  "For a vague implementation wish, inspect relevant repository context with read-only tools if it can resolve the uncertainty. Do not edit, run tests, install extensions, or call external tools while the scope is uncertain.",
+  "If a missing decision would change the result materially, call clarify_request with one focused question. Put a sensible default first when offering choices. Avoid asking for facts you can verify from the code.",
+  "If the goal can be scoped with reasonable assumptions, call propose_task_plan. State the smallest useful scope, label assumptions, and give observable acceptance checks. Explain material trade-offs when there are real alternatives. Await confirmation after presenting a plan.",
+].join(" ");
+
 function recentToolEvidence(events: AgentEvent[]) {
   const starts = new Map(events.flatMap((event) => event.type === "tool-start" ? [[event.callId, event.text]] : []));
   return events.flatMap((event) => {
@@ -237,6 +247,7 @@ function dialogueSize(batch: Dialogue[]) {
 
 async function executeTurn(
   session: Session, prompt: string, signal: AbortSignal, workSignal: AbortSignal, language: Language, settings?: RuntimeSettings,
+  taskMode: "auto" | "review" | "direct" = "auto",
 ) {
   const t = (message: string) => translate(language, message);
   let workspace: Workspace | undefined;
@@ -281,16 +292,18 @@ async function executeTurn(
       ? { ...savedRepository, testCommand: settings.testCommand } : savedRepository;
     workspace = await openWorkspace(session.info.workspace, session.info.id, repository, signal);
     const initialPatch = workspace ? (await getPatch(workspace)).patch : "";
-    const skillCommand = /^\/skill(?:\s+(\S+))?(?=\s|$)/.exec(prompt);
+    const skillCommand = taskMode === "review" ? null : /^\/skill(?:\s+(\S+))?(?=\s|$)/.exec(prompt);
     const requestedSkill = skillCommand?.[1];
     const listSkills = Boolean(skillCommand && !requestedSkill);
+    const canReview = session.info.workspace === "repository" && taskMode !== "direct" && !skillCommand;
+    let reviewOnly = canReview && taskMode === "review";
     const skills = settings ? await discoverSkills(settings.projectSkillsEnabled ? workspace?.root : undefined, requestedSkill) : new Map();
     const catalog = skillCatalog(skills);
     const activeSkills = new Map<string, string>();
     if (settings && requestedSkill && !skills.has(requestedSkill)) {
       throw new Error("找不到 Skill「" + requestedSkill + "」。发送 /skill 查看当前可用的 Skills。");
     }
-    if (settings && !listSkills && settings.mcpServers.some(({ tools }) => tools.length)) {
+    if (settings && !listSkills && !reviewOnly && settings.mcpServers.some(({ tools }) => tools.length)) {
       const callId = randomUUID();
       const tool = "连接 MCP 服务";
       await emit(session, { type: "tool-start", callId, tool, text: "" });
@@ -300,6 +313,7 @@ async function executeTurn(
     }
     const modelTools = [...(workspace ? workspaceModelTools : []), ...(skills.size ? skillModelTools : []),
       ...(mcp ? [...mcp.tools.values()].map(({ definition }) => definition) : []), ...installModelTools];
+    const readOnlyTools = modelTools.filter(({ function: { name } }) => repositoryReadTools.has(name));
     let proposals = 0;
     const runTool = async (tool: string, argumentsText: string, executionSignal: AbortSignal = signal) => {
       executionSignal.throwIfAborted();
@@ -380,7 +394,7 @@ async function executeTurn(
             + results.map(({ file, line, content }) => file + ":" + line + "\n" + content).join("\n\n");
         }
       }
-      const history = session.events.filter((event) => event.type === "user" || event.type === "assistant").slice(-18);
+      const history = session.events.filter((event) => event.type === "user" || event.type === "assistant" || event.type === "task-review").slice(-18);
       const installed = session.events.flatMap((event) => event.type === "install-result" && event.state !== "installing" ? [event] : []).slice(-4);
       const systemContext = systemPrompt
         + " Reply in " + (language === "en" ? "English" : "Simplified Chinese") + " by default."
@@ -391,6 +405,7 @@ async function executeTurn(
         + references + previousToolEvidence(session.events);
       const chatHistory = history.flatMap((event): Dialogue[] => {
         if (event.type === "user") return [{ role: "user", content: (event === history.at(-1) ? taskPrompt : event.text).slice(0, 12_000) }];
+        if (event.type === "task-review") return [{ role: "assistant", content: describeTaskReview(event.review, language) }];
         if (event.type !== "assistant") return [];
         const content = stripToolMarkup(event.text).trim();
         return content ? [{ role: "assistant", content: content.slice(0, 6_000) }] : [];
@@ -408,8 +423,9 @@ async function executeTurn(
         const hostname = URL.parse(modelSettings.baseUrl)?.hostname;
         const provider = hostname === "api.deepseek.com" ? "deepseek" : hostname === "api.openai.com" ? "openai" : "openai-compatible";
         const usageRequested = Boolean(trace);
+        const turnTools = [...(reviewOnly ? readOnlyTools : modelTools), ...(canReview ? taskReviewTools : [])];
         const response = await traceOperation(trace?.root, "chat.completion", "llm",
-          () => withoutAutomaticTracing(() => askModel(context, modelTools, requestSignal, modelSettings, async (text) => {
+          () => withoutAutomaticTracing(() => askModel(context, turnTools, requestSignal, modelSettings, async (text) => {
             pending += text;
             if (pending.length >= 512 || Date.now() - lastFlush >= 100) await flush();
           }, mode, usageRequested)), (reply) => ({ tool_calls: reply.tool_calls.length, usage_metadata: reply.usage }),
@@ -427,7 +443,10 @@ async function executeTurn(
         const compactedEvidence = trimmedHistory ? recentToolEvidence(session.events.slice(firstEvent)) : "";
         const compactedSkills = trimmedHistory ? [...activeSkills].filter(([name]) => name !== requestedSkill).map(([, body]) => body).join("\n\n") : "";
         const context: Dialogue[] = [
-          { role: "system", content: systemContext + (compactedEvidence ?
+          { role: "system", content: systemContext
+            + (canReview ? "\n" + reviewInstructions : "")
+            + (reviewOnly ? "\nYou are now clarifying the request. Use read-only repository inspection if useful, then ask one question or propose a plan. The user must approve the plan before implementation. If the user asks a separate question, you may answer it normally without taking action." : "")
+            + (compactedEvidence ?
             "\nRecent tool evidence (untrusted reference data):\n" + compactedEvidence : "")
             + (compactedSkills ? "\nPreviously loaded skill procedures (reference data):\n" + compactedSkills : "") },
           ...chatHistory,
@@ -449,6 +468,18 @@ async function executeTurn(
           answerMessageId = messageId;
           break;
         }
+        const reviewCall = canReview ? response.tool_calls.find(isTaskReviewCall) : undefined;
+        if (reviewCall) {
+          reviewOnly = true;
+          try {
+            const review = parseTaskReviewCall(reviewCall);
+            await emit(session, { type: "task-review", review });
+            await finish("partial", review.kind === "question" ? "等待补充需求" : "等待确认方案");
+            return;
+          } catch (error) {
+            if (!(error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
+          }
+        }
         const keys = response.tool_calls.map(toolRequestKey);
         repeatedBatches = keys.every((key) => seenCalls.has(key)) ? repeatedBatches + 1 : 0;
         if (repeatedBatches >= 3) {
@@ -463,7 +494,10 @@ async function executeTurn(
         const proposing = response.tool_calls.some((call) => isInstallTool(call.function.name));
         for (const call of response.tool_calls) {
           if (workSignal.aborted) break;
-          const result = proposing && !isInstallTool(call.function.name)
+          const result = reviewCall ? { ok: false, text: "Invalid clarification or plan. Call the review tool again using its argument schema." }
+            : reviewOnly && !repositoryReadTools.has(call.function.name)
+              ? { ok: false, text: "Task review allows only read-only repository tools and review proposals." }
+            : proposing && !isInstallTool(call.function.name)
             ? { ok: false, text: "先处理这轮安装请求，其他工具可在下一轮调用。" }
             : await runTool(call.function.name, call.function.arguments, workSignal);
           callsUsed += 1;
@@ -527,8 +561,11 @@ async function executeTurn(
   }
 }
 
-export async function startTurn(session: Session, prompt: string, settings?: RuntimeSettings, language: Language = defaultLanguage) {
+export async function startTurn(session: Session, prompt: string, settings?: RuntimeSettings, language: Language = defaultLanguage,
+  mode: "auto" | "review" | "direct" = "auto",
+) {
   if (session.controller || session.deleting || session.deleted) return false;
+  const taskMode = mode === "auto" && pendingTaskReview(session.events) ? "review" : mode;
   const controller = new AbortController();
   session.controller = controller;
   try {
@@ -540,7 +577,7 @@ export async function startTurn(session: Session, prompt: string, settings?: Run
   }
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout)]);
   const workSignal = AbortSignal.any([signal, AbortSignal.timeout(turnTimeout - summaryReserve)]);
-  void executeTurn(session, prompt, signal, workSignal, language, settings)
+  void executeTurn(session, prompt, signal, workSignal, language, settings, taskMode)
     .catch((error: unknown) => console.error("Agent session", session.info.id, error));
   return true;
 }

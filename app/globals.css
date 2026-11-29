@@ -52,7 +52,7 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 }
 .new-chat span { white-space: nowrap; }
 .new-chat svg { flex: none; }
-.new-chat:hover, .starter-grid button:hover { background: var(--accent-light); border-color: #cbd1f7; }
+.new-chat:hover { background: var(--accent-light); border-color: #cbd1f7; }
 .sessions { flex: 1; min-height: 0; margin-top: 27px; overflow: auto; }
 .sessions h2 { padding: 0 9px 10px; color: var(--muted); font-size: 11px; font-weight: 700; }
 .empty-sessions { color: #727e97; padding: 10px 9px; font-size: 12px; }
@@ -112,13 +112,9 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 }
 .welcome h1 { font-size: clamp(26px, 3vw, 39px); letter-spacing: -.055em; font-weight: 720; line-height: 1.25; }
 .welcome p { margin: 13px 0 0; font-size: 14px; line-height: 1.65; color: var(--muted); }
-.starter-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 454px; margin: 30px auto 0; }
-.starter-grid button {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0;
-  border: 1px solid var(--line); border-radius: 11px; background: #fbfcff; padding: 12px;
-  text-align: left; font-size: 12px; font-weight: 650;
-}
-.starter-grid svg { color: #565fb1; }
+.welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; margin-top: 18px; }
+.demo-link { padding: 4px 8px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
+.demo-link:hover { color: var(--accent); text-decoration: underline; }
 .conversation { display: flex; flex-direction: column; gap: 17px; max-width: 760px; padding: 27px 24px; margin: 0 auto; }
 .message { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; align-items: start; }
 .avatar {
@@ -181,6 +177,18 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 .installation-card dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; }
 .installation-card p { display: flex; align-items: center; gap: 6px; margin: 0; }
 .installation-card .extension-error { color: #963e32; }
+.task-review-card {
+  display: grid; gap: 8px; min-width: 0; margin-left: 44px; padding: 12px;
+  border: 1px solid #dce2f1; border-radius: 10px; background: #fcfdff;
+  font-size: 13px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.task-review-card header { display: flex; align-items: center; gap: 7px; }
+.task-review-card header svg { flex: none; color: var(--accent); }
+.task-review-card :is(h3, h4, p, ul, ol) { margin: 0; }
+.task-review-card h3, .task-review-goal { font-size: 14px; font-weight: 700; }
+.task-review-card :is(ul, ol) { padding-left: 22px; }
+.task-review-card .settings-index-actions { align-items: center; }
+.task-review-note { color: var(--muted); }
 .processing { display: flex; align-items: center; gap: 8px; margin-left: 44px; color: var(--muted); font-size: 12px; }
 .success { color: var(--success); }
 .warning { color: #9b5c2b; }
@@ -201,22 +209,12 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 .composer textarea::placeholder { color: #758099; }
 .composer-toolbar, .composer-actions { display: flex; align-items: center; gap: 10px; }
 .composer-toolbar { justify-content: space-between; }
-.source-picker { position: relative; }
-.source-button {
+.source-button, .workspace-label {
   display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 8px;
   border: 1px solid transparent; border-radius: 7px; background: #f2f4fb; color: #535e82; font-size: 12px;
 }
 .source-button:not(:disabled):hover { border-color: #ccd3ef; }
-.source-button span { max-width: min(180px, 38vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.source-menu {
-  position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 1; min-width: 200px; padding: 4px;
-  border: 1px solid var(--line); border-radius: 9px; background: white; box-shadow: 0 8px 22px #262b4820;
-}
-.source-menu button {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px;
-  border: 0; border-radius: 6px; background: white; font-size: 12px; text-align: left;
-}
-.source-menu button:hover { background: var(--accent-light); }
+.source-button span, .workspace-label span { max-width: min(180px, 38vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .key-hint, .composer-caption { color: var(--muted); font-size: 11px; }
 .composer-caption { margin-top: 8px; text-align: center; min-height: 15px; }
 .send-button {
@@ -362,8 +360,6 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
   .composer-area { padding: 9px 12px; }
   .welcome { padding: 22px 15px 14px; }
   .welcome p { font-size: 13px; }
-  .starter-grid { gap: 7px; margin-top: 22px; }
-  .starter-grid button { padding: 9px 7px; }
   .conversation { padding: 17px 12px; gap: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {

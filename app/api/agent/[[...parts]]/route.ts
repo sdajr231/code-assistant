@@ -1,20 +1,22 @@
 import { z } from "zod";
-import { requestLanguage } from "@/lib/i18n";
+import { requestLanguage, translate } from "@/lib/i18n";
 import { openMcpTools } from "@/lib/mcp";
 import { createSession, decideInstallation, deleteSession, getSession, listSessions, startTurn } from "@/lib/sessions";
 import { createProject, getProject, listProjects, projectRepository, ProjectInputError } from "@/lib/projects";
 import { parseMcpServer, readSettings, readSettingsView, saveSettings, settingsSummary, SettingsInputError } from "@/lib/settings";
 import { buildRepositoryIndex, indexStatus, RepositoryIndexError } from "@/lib/rag";
 import { importPersonalSkill, SkillInputError } from "@/lib/skills";
+import { describeTaskReview, pendingTaskReview } from "@/lib/task-review";
 import type { AgentEvent } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ parts?: string[] }> };
-const message = z.object({ prompt: z.string().trim().min(1).max(12_000) });
+const message = z.object({ prompt: z.string().trim().min(1).max(12_000), mode: z.enum(["auto", "review", "direct"]).optional() });
 const newTask = message.extend({ workspace: z.enum(["demo", "repository"]), projectId: z.uuid().optional() });
 const installationDecision = z.strictObject({ approve: z.boolean() });
+const planApproval = z.strictObject({ planId: z.number().int().positive() });
 
 function local(request: Request) {
   return /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(request.headers.get("host") ?? "");
@@ -212,8 +214,22 @@ export async function POST(request: Request, { params }: Params) {
     const repository = project ? projectRepository(project) :
       workspace === "repository" ? { repositoryPath: "", testCommand: "" } : undefined;
     const session = await createSession(workspace, parsed.data.prompt, repository, project ?? undefined);
-    await startTurn(session, parsed.data.prompt, settings, requestLanguage(request));
+    await startTurn(session, parsed.data.prompt, settings, requestLanguage(request), parsed.data.mode);
     return json({ session: session.info, events: session.events }, 201);
+  }
+  if (parts.length === 2 && parts[1] === "plan") {
+    const parsed = planApproval.safeParse(raw);
+    if (!parsed.success) return problem("方案编号无效。", 400);
+    const session = await getSession(parts[0]);
+    if (!session || session.info.workspace !== "repository") return problem("找不到该会话。", 404);
+    const settings = await readSettings();
+    if (!settings.model) return problem("请先在网页设置中填写模型名称和 API 地址。", 400);
+    const pending = pendingTaskReview(session.events);
+    if (pending?.id !== parsed.data.planId || pending.review.kind !== "plan") return problem("这份方案已更新或已处理。", 409);
+    const language = requestLanguage(request);
+    const prompt = translate(language, "请执行我确认的方案。") + "\n\n" + describeTaskReview(pending.review, language);
+    if (!await startTurn(session, prompt, settings, language, "direct")) return problem("这条会话仍在运行。", 409);
+    return json({ session: session.info, events: session.events }, 202);
   }
   if (parts.length !== 1) return problem("找不到该接口。", 404);
   const session = await getSession(parts[0]);
@@ -222,7 +238,7 @@ export async function POST(request: Request, { params }: Params) {
   if (!parsed.success) return problem("请输入 1 到 12,000 字的任务。", 400);
   const settings = session.info.workspace === "repository" ? await readSettings() : undefined;
   if (settings && !settings.model) return problem("请先在网页设置中填写模型名称和 API 地址。", 400);
-  if (!await startTurn(session, parsed.data.prompt, settings, requestLanguage(request))) return problem("这条会话仍在运行。", 409);
+  if (!await startTurn(session, parsed.data.prompt, settings, requestLanguage(request), parsed.data.mode)) return problem("这条会话仍在运行。", 409);
   return json({ session: session.info, events: session.events }, 202);
 }
 

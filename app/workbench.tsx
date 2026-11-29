@@ -2,8 +2,8 @@
 
 import {
   Activity, ArrowUp, Bot, Check, ChevronDown, CircleAlert, Clipboard, Code2, Download, FileCode2,
-  FolderGit2, FolderOpen, FolderPlus, GitBranch, GitCompareArrows, LoaderCircle, Menu, MessageSquare, PanelRight,
-  Plus, Search, Settings2, Square, Terminal, Trash2, X,
+  FolderGit2, FolderOpen, FolderPlus, GitBranch, GitCompareArrows, ListChecks, LoaderCircle, Menu, MessageSquare, PanelRight,
+  Plus, Settings2, Square, Terminal, Trash2, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Markdown from "react-markdown";
@@ -12,14 +12,10 @@ import { useLanguage } from "./language";
 import { McpSettings } from "./mcp-settings";
 import { parseLanguage, translateToolOutput, type Language } from "@/lib/i18n";
 import { stripToolMarkup } from "@/lib/model-text";
-import type { AgentEvent, McpServerCheck, McpServerConfig, Project, RepositoryIndex, RunStatus, SessionInfo, Settings, SettingsFields, SettingsView, WorkspaceKind } from "@/lib/types";
+import { pendingTaskReview } from "@/lib/task-review";
+import type { AgentEvent, McpServerCheck, McpServerConfig, Project, RepositoryIndex, RunStatus, SessionInfo, Settings, SettingsFields, SettingsView } from "@/lib/types";
 
 const endpoint = "/api/agent";
-const starterPrompts = [
-  { icon: Search, title: "了解仓库", text: "这个仓库做什么？请读代码后解释核心函数。" },
-  { icon: GitCompareArrows, title: "修复一个问题", text: "修复去重函数丢掉空字符串的问题，并运行测试。" },
-  { icon: FileCode2, title: "创建文件", text: "帮我创建一份使用说明文档。" },
-];
 const statusNames: Record<RunStatus, string> = {
   idle: "待发送", running: "运行中", done: "已完成", partial: "待继续", failed: "运行失败", cancelled: "已停止",
 };
@@ -569,6 +565,41 @@ function ChatMessage({ event }: { event: Extract<AgentEvent, { type: "user" | "a
   </article>;
 }
 
+function TaskReviewCard({ event, actionable, hasDraft, onChoose, onApprove }: {
+  event: Extract<AgentEvent, { type: "task-review" }>;
+  actionable: boolean;
+  hasDraft: boolean;
+  onChoose: (option: string) => void;
+  onApprove: () => void;
+}) {
+  const { t } = useLanguage();
+  const { review } = event;
+  return <section className="task-review-card" aria-label={t(review.kind === "question" ? "确认需求" : "实施方案")}>
+    <header><ListChecks size={16} aria-hidden="true" /><h3>{t(review.kind === "question" ? "确认需求" : "实施方案")}</h3></header>
+    {review.kind === "question" ? <>
+      <p className="task-review-goal">{review.question}</p>
+      <p className="task-review-note">{review.reason}</p>
+      {review.options.length ? <div className="settings-index-actions">
+        {review.options.map((option, i) => <button type="button" className="settings-cancel" key={i} disabled={!actionable}
+          onClick={() => onChoose(option)}>{option}</button>)}
+      </div> : null}
+    </> : <>
+      <p className="task-review-goal">{review.goal}</p>
+      <h4>{t("建议方案")}</h4>
+      <ol>{review.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
+      {review.tradeoff ? <><h4>{t("方案取舍")}</h4><p>{review.tradeoff}</p></> : null}
+      {review.assumptions.length ? <><h4>{t("暂定假设")}</h4>
+        <ul>{review.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul></> : null}
+      <h4>{t("如何验收")}</h4>
+      <ul>{review.acceptance.map((item, i) => <li key={i}>{item}</li>)}</ul>
+      {actionable ? <div className="settings-index-actions">
+        <button type="button" className="settings-save" disabled={hasDraft} onClick={onApprove}>{t("按方案执行")}</button>
+        <span className="task-review-note">{t("有要调整的地方，可以直接在下方回复。")}</span>
+      </div> : null}
+    </>}
+  </section>;
+}
+
 function diffSections(patch: string) {
   return patch.split(/(?=^diff --git )/m).filter(Boolean);
 }
@@ -621,10 +652,10 @@ export function Workbench() {
   const [draftProjectId, setDraftProjectId] = useState<string>();
   const [projectOpen, setProjectOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SessionInfo | null>(null);
-  const [settings, setSettings] = useState<Settings>({ model: null });
+  const [settings, setSettings] = useState<Settings | null>(null);
   const [active, setActive] = useState<SessionInfo | null>(null);
   const [events, setEvents] = useState<AgentEvent[]>([]);
-  const [workspace, setWorkspace] = useState<WorkspaceKind>("demo");
+  const [demoSelected, setDemoSelected] = useState(false);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -632,7 +663,6 @@ export function Workbench() {
   const [navOpen, setNavOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
-  const [sourceOpen, setSourceOpen] = useState(false);
   const operation = useRef(0);
   const openSession = useRef<string | undefined>(undefined);
   const deletedSessions = useRef(new Set<string>());
@@ -642,12 +672,14 @@ export function Workbench() {
   const id = active?.id;
   const status = active?.status ?? "idle";
   const project = projects.find((item) => item.id === (active ? active.projectId : draftProjectId));
-  const selectedWorkspace = active?.workspace ?? (project ? "repository" : workspace);
+  const selectedWorkspace = active?.workspace ?? (demoSelected && !project ? "demo" : "repository");
+  const model = settings?.model;
   const repository = active ? active.repositoryName : project?.name;
   const workspaceLabel = project?.name ?? (selectedWorkspace === "demo" ? t("示例仓库") : repository ?? t("通用对话"));
   const diff = events.findLast((event) => event.type === "diff");
   const toolResults = new Map(events.flatMap((event) => event.type === "tool-end" ? [[event.callId, event] as const] : []));
   const installResults = new Map(events.flatMap((event) => event.type === "install-result" ? [[event.requestId, event] as const] : []));
+  const pendingReview = pendingTaskReview(events);
   const partialMessages = new Map<string, { id: number; text: string }>();
   const finalMessages = new Map<string, string>();
   for (const event of events) {
@@ -668,7 +700,6 @@ export function Workbench() {
         setSessions((current) => current.reduce(updateList, reply.sessions.filter((session) => !deletedSessions.current.has(session.id))));
         setProjects((current) => [...current, ...reply.projects.filter((item) => !current.some(({ id }) => id === item.id))]);
         setSettings(reply.settings);
-        if (reply.settings.model) setWorkspace("repository");
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "读取工作台失败。");
@@ -712,7 +743,7 @@ export function Workbench() {
     setInput("");
     setError("");
     setBusy(false);
-    setSourceOpen(false);
+    setDemoSelected(false);
     setNavOpen(false);
     textarea.current?.focus();
   }
@@ -727,7 +758,6 @@ export function Workbench() {
     const version = ++operation.current;
     setError("");
     setNavOpen(false);
-    setSourceOpen(false);
     setBusy(true);
     try {
       const reply = await request<SessionResponse>(endpoint + "/" + info.id);
@@ -745,19 +775,22 @@ export function Workbench() {
     }
   }
 
-  async function send(event: FormEvent) {
-    event.preventDefault();
+  async function submitTurn(mode: "auto" | "review" | "direct" = "auto", planId?: number) {
     const prompt = input.trim();
-    if (!prompt || busy || decidingInstall || status === "running") return;
+    if ((planId === undefined ? !prompt : !id || pendingReview?.id !== planId || Boolean(prompt)) || busy || decidingInstall || status === "running") return;
+    if (selectedWorkspace === "repository" && !model) {
+      setConfigOpen(true);
+      return;
+    }
     const version = ++operation.current;
     setError("");
     setBusy(true);
-    setSourceOpen(false);
     try {
-      const reply = await request<SessionResponse>(id ? endpoint + "/" + id : endpoint, {
+      const url = id ? `${endpoint}/${id}${planId === undefined ? "" : "/plan"}` : endpoint;
+      const reply = await request<SessionResponse>(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, workspace: selectedWorkspace, projectId: project?.id }),
+        body: JSON.stringify(planId === undefined ? { prompt, workspace: selectedWorkspace, projectId: project?.id, mode } : { planId }),
       });
       if (deletedSessions.current.has(reply.session.id)) return;
       setSessions((current) => updateList(current, reply.session));
@@ -864,6 +897,10 @@ export function Workbench() {
             if (event.type === "install-request") return <InstallationCard key={event.id} event={event}
               result={installResults.get(event.requestId)} disabled={busy || Boolean(decidingInstall) || status === "running"}
               onDecision={(approve) => void decideInstall(event.requestId, approve)} />;
+            if (event.type === "task-review") return <TaskReviewCard key={event.id} event={event}
+              actionable={pendingReview?.id === event.id && !busy && !decidingInstall && status !== "running"} hasDraft={Boolean(input.trim())}
+              onChoose={(option) => { setInput(option); textarea.current?.focus(); }}
+              onApprove={() => void submitTurn("direct", event.id)} />;
             if (event.type === "assistant-delta") {
               const partial = partialMessages.get(event.messageId);
               if (partial?.id !== event.id) return null;
@@ -894,11 +931,13 @@ export function Workbench() {
           <span className="welcome-icon"><Code2 size={29} strokeWidth={1.8} /></span>
           <h1>{t("今天想改点什么？")}</h1>
           <p>{selectedWorkspace === "demo" ? t("可以提问、读代码，也可以请助手修改文件。") : t("可以提问、修改代码，也可以请助手安装 MCP 或 Skill。")}</p>
-          {selectedWorkspace === "demo" ? <div className="starter-grid">
-            {starterPrompts.map(({ icon: Icon, title, text }) => <button key={title}
-              onClick={() => { setInput(t(text)); textarea.current?.focus(); }}>
-              <Icon size={18} /><span>{t(title)}</span>
-            </button>)}
+          {settings && !model && selectedWorkspace === "repository" ? <div className="welcome-actions">
+            <button type="button" className="source-button" onClick={() => setConfigOpen(true)}>{t("配置模型")}</button>
+            {!project && !active ? <button type="button" className="demo-link" onClick={() => {
+              setDemoSelected(true);
+              setInput(t("修复去重函数丢掉空字符串的问题，并运行测试。"));
+              textarea.current?.focus();
+            }}>{t("试用演示")}</button> : null}
           </div> : null}
         </section>}
       </div>
@@ -907,7 +946,7 @@ export function Workbench() {
         {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{t(error)}
           <button className="icon-button" aria-label={t("关闭错误提示")} onClick={() => setError("")}><X size={15} /></button>
         </div> : null}
-        <form className="composer" onSubmit={(event) => void send(event)}>
+        <form className="composer" onSubmit={(event) => { event.preventDefault(); void submitTurn(); }}>
           <textarea ref={textarea} rows={2} maxLength={12000} aria-label={t("输入消息")}
             placeholder={id ? t("继续对话…") : t("问一个问题，或说说你想改哪里…")}
             value={input} onChange={(event) => setInput(event.target.value)}
@@ -918,23 +957,17 @@ export function Workbench() {
               }
             }} />
           <div className="composer-toolbar">
-            <div className="source-picker">
-              <button type="button" className="source-button" onClick={() => setSourceOpen(!sourceOpen)} disabled={Boolean(active || project)}
-                aria-expanded={sourceOpen} title={project?.folderPath || (active ? t("新建对话可切换工作区") : t("选择工作区"))}>
-                {project?.kind === "folder" ? <FolderOpen size={15} /> : <GitBranch size={15} />}
-                <span>{workspaceLabel}</span>{active || project ? null : <ChevronDown size={13} />}
-              </button>
-              {sourceOpen ? <div className="source-menu">
-                <button type="button" onClick={() => { setWorkspace("demo"); setSourceOpen(false); }}>{t("示例仓库")}{workspace === "demo" ? <Check size={15} /> : null}</button>
-                <button type="button" onClick={() => {
-                  setSourceOpen(false);
-                  if (settings.model) setWorkspace("repository");
-                  else setConfigOpen(true);
-                }}>{settings.model ? t("通用对话") : t("配置模型")}{workspace === "repository" ? <Check size={15} /> : null}</button>
-              </div> : null}
-            </div>
+            <span className="workspace-label" title={project?.folderPath}>
+              {project?.kind === "folder" ? <FolderOpen size={15} aria-hidden="true" /> : <GitBranch size={15} aria-hidden="true" />}
+              <span>{workspaceLabel}</span>
+            </span>
             <div className="composer-actions">
-              <span className="key-hint">{t("回车发送")}</span>
+              {selectedWorkspace === "repository" && status !== "running" ? <button type="button" className="source-button"
+                disabled={!input.trim() || busy || Boolean(decidingInstall)}
+                title={t(pendingReview ? "跳过需求确认，直接发送当前消息" : "先补全需求并讨论方案")}
+                onClick={() => void submitTurn(pendingReview ? "direct" : "review")}>
+                <ListChecks size={14} aria-hidden="true" /><span>{t(pendingReview ? "直接发送" : "理清需求")}</span>
+              </button> : <span className="key-hint">{t("回车发送")}</span>}
               {status === "running" ? <button type="button" className="send-button" onClick={stop} title={t("停止运行")} aria-label={t("停止运行")}><Square size={16} fill="currentColor" /></button> :
                 <button type="submit" className="send-button" disabled={!input.trim() || busy || Boolean(decidingInstall)} title={t("发送消息")} aria-label={t("发送消息")}>
                   {busy ? <LoaderCircle size={19} className="spin" /> : <ArrowUp size={22} />}
@@ -942,8 +975,8 @@ export function Workbench() {
             </div>
           </div>
         </form>
-        <div className="composer-caption">{selectedWorkspace === "demo" ? t("示例使用内置回复和可运行的测试仓库") :
-          [settings.model, repository ? t("独立工作目录") : t("当前会话没有关联文件夹"), t("/skill 查看 Skills")].filter(Boolean).join(" · ")}</div>
+        <div className="composer-caption">{selectedWorkspace === "demo" ? t("示例使用内置回复和可运行的测试仓库") : model &&
+          [model, repository ? t("独立工作目录") : t("当前会话没有关联文件夹"), t("/skill 查看 Skills")].join(" · ")}</div>
       </div>
     </main>
 
@@ -954,15 +987,12 @@ export function Workbench() {
       <div className="inspector-content"><DiffView key={id} patch={diff?.type === "diff" ? diff.patch : ""}
         files={diff?.type === "diff" ? diff.files : []} /></div>
       <div className="inspector-footer">{project?.kind === "folder" ? <FolderOpen size={17} /> : <FolderGit2 size={17} />}<div><strong>{workspaceLabel}</strong>
-        <span>{selectedWorkspace === "demo" ? t("列表去重示例") : repository ? t("修改保存到独立工作目录") : settings.model}</span></div>
+        <span>{selectedWorkspace === "demo" ? t("列表去重示例") : repository ? t("修改保存到独立工作目录") : model}</span></div>
         <Activity size={16} className={status === "running" ? "active-signal" : "muted"} />
       </div>
     </aside>
 
-    {configOpen ? <SettingsDialog project={project} projects={projects} onClose={() => setConfigOpen(false)} onSave={(saved) => {
-      setSettings(saved);
-      setWorkspace(saved.model ? "repository" : "demo");
-    }} /> : null}
+    {configOpen ? <SettingsDialog project={project} projects={projects} onClose={() => setConfigOpen(false)} onSave={setSettings} /> : null}
     {projectOpen ? <ProjectDialog onClose={() => setProjectOpen(false)} onCreate={(created) => {
       setProjects((current) => [created, ...current]);
       setProjectOpen(false);
