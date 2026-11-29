@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { requestLanguage } from "@/lib/i18n";
 import { openMcpTools } from "@/lib/mcp";
 import { createSession, decideInstallation, deleteSession, getSession, listSessions, startTurn } from "@/lib/sessions";
 import { createProject, getProject, listProjects, projectRepository, ProjectInputError } from "@/lib/projects";
@@ -211,7 +212,7 @@ export async function POST(request: Request, { params }: Params) {
     const repository = project ? projectRepository(project) :
       workspace === "repository" ? { repositoryPath: "", testCommand: "" } : undefined;
     const session = await createSession(workspace, parsed.data.prompt, repository, project ?? undefined);
-    await startTurn(session, parsed.data.prompt, settings);
+    await startTurn(session, parsed.data.prompt, settings, requestLanguage(request));
     return json({ session: session.info, events: session.events }, 201);
   }
   if (parts.length !== 1) return problem("找不到该接口。", 404);
@@ -221,7 +222,7 @@ export async function POST(request: Request, { params }: Params) {
   if (!parsed.success) return problem("请输入 1 到 12,000 字的任务。", 400);
   const settings = session.info.workspace === "repository" ? await readSettings() : undefined;
   if (settings && !settings.model) return problem("请先在网页设置中填写模型名称和 API 地址。", 400);
-  if (!await startTurn(session, parsed.data.prompt, settings)) return problem("这条会话仍在运行。", 409);
+  if (!await startTurn(session, parsed.data.prompt, settings, requestLanguage(request))) return problem("这条会话仍在运行。", 409);
   return json({ session: session.info, events: session.events }, 202);
 }
 

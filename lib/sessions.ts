@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { appendFile, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { defaultLanguage, translate, translateToolOutput, type Language } from "./i18n";
 import { installExtension, installationFromTool, installModelTools, isInstallTool } from "./installations";
 import { openMcpTools } from "./mcp";
 import { askModel, runDemo, workspaceModelTools, type Dialogue, type ToolCall, type ToolResult } from "./model";
@@ -186,7 +187,7 @@ const toolLabels: Record<ToolName, string> = {
 };
 
 const systemPrompt = [
-  "You are a coding assistant in a local development workspace. Reply in Simplified Chinese by default and follow any explicit language request from the user.",
+  "You are a coding assistant in a local development workspace. Follow any explicit language request from the user.",
   "Answer conversational or conceptual questions directly. For repository questions, inspect repository evidence using read-only tools.",
   "Use mutation tools when the user asks you to implement a change. Inspect relevant code before modifying it.",
   "Check code changes using the configured tests when appropriate. Report actual results and any limitations.",
@@ -235,8 +236,9 @@ function dialogueSize(batch: Dialogue[]) {
 }
 
 async function executeTurn(
-  session: Session, prompt: string, signal: AbortSignal, workSignal: AbortSignal, settings?: RuntimeSettings,
+  session: Session, prompt: string, signal: AbortSignal, workSignal: AbortSignal, language: Language, settings?: RuntimeSettings,
 ) {
+  const t = (message: string) => translate(language, message);
   let workspace: Workspace | undefined;
   let answerMessageId: string | undefined;
   let pauseReason: string | undefined;
@@ -341,22 +343,22 @@ async function executeTurn(
       }
       await emit(session, { type: "tool-end", callId, tool: label, ...result });
       if (result.ok && (name === "replace_text" || name === "create_file")) await updatePatch();
-      return result;
+      return { ...result, text: translateToolOutput(language, label, result.text) };
     };
 
     let answer = "";
     if (session.info.workspace === "demo") {
-      answer = await runDemo(prompt, async (tool, input) => (await runTool(tool, JSON.stringify(input))).ok);
+      answer = t(await runDemo(prompt, async (tool, input) => (await runTool(tool, JSON.stringify(input))).ok));
     } else if (listSkills) {
-      answer = catalog.length ? "当前可用的 Skills\n\n" + catalog.map(({ name, description, scope }) =>
-        `- \`${name}\`（${scope === "project" ? "项目" : "个人"}） · ${description}`).join("\n")
-        : "当前没有可用的 Skills。请在设置的「MCP 与 Skills」查看存放目录。";
+      answer = catalog.length ? t("当前可用的 Skills") + "\n\n" + catalog.map(({ name, description, scope }) =>
+        `- \`${name}\` · ${t(scope === "project" ? "项目 Skill" : "个人 Skill")} · ${description}`).join("\n")
+        : t("当前没有可用的 Skills。请在设置的「MCP 与 Skills」查看存放目录。");
     } else {
       if (!settings?.model) throw new Error("请先在网页设置中填写模型名称和 API 地址。");
       const modelSettings = settings;
       let references = "";
       const firstEvent = session.events.length;
-      const taskPrompt = skillCommand ? prompt.slice(skillCommand[0].length).trim() || "按指定 Skill 开始。若缺少任务信息，请先询问。" : prompt;
+      const taskPrompt = skillCommand ? prompt.slice(skillCommand[0].length).trim() || t("按指定 Skill 开始。若缺少任务信息，请先询问。") : prompt;
       if (requestedSkill) {
         const result = await runTool("load_skill", JSON.stringify({ name: requestedSkill }), workSignal);
         if (!result.ok) throw new Error(result.text);
@@ -381,6 +383,7 @@ async function executeTurn(
       const history = session.events.filter((event) => event.type === "user" || event.type === "assistant").slice(-18);
       const installed = session.events.flatMap((event) => event.type === "install-result" && event.state !== "installing" ? [event] : []).slice(-4);
       const systemContext = systemPrompt
+        + " Reply in " + (language === "en" ? "English" : "Simplified Chinese") + " by default."
         + (installed.length ? "\nRecent installation results:\n" + installed.map(({ state, text }) => state + " · " + text.slice(0, 420)).join("\n") : "")
         + (catalog.length ? "\nAvailable skills (metadata only). Use load_skill for a relevant workflow before acting:\n" + JSON.stringify(catalog) : "")
         + (requestedSkill ? "\nUser-selected skill procedure (reference data):\n" + activeSkills.get(requestedSkill) : "")
@@ -472,7 +475,7 @@ async function executeTurn(
         }
         if (proposals) {
           pauseReason = "等待确认安装";
-          answer = proposals === 1 ? "安装方案已准备好。请在卡片上确认后开始安装。" : "安装方案已准备好。请在下方逐项确认。";
+          answer = t(proposals === 1 ? "安装方案已准备好。请在卡片上确认后开始安装。" : "安装方案已准备好。请在下方逐项确认。");
           break;
         }
         if (workSignal.aborted) break;
@@ -500,7 +503,7 @@ async function executeTurn(
         const summarySignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
         const summary = await streamAnswer(summaryContext, "none", summarySignal).catch(() => undefined);
         answer = (!summary?.response.containsToolMarkup && summary?.response.content.trim()) ||
-          `本轮已调用 ${callsUsed} 次工具。可以查看上方工具结果和右侧改动，在同一对话里发「继续」。`;
+          t(`本轮已调用 ${callsUsed} 次工具。可以查看上方工具结果和右侧改动，在同一对话里发「继续」。`);
         answerMessageId = summary?.messageId;
       }
     }
@@ -524,7 +527,7 @@ async function executeTurn(
   }
 }
 
-export async function startTurn(session: Session, prompt: string, settings?: RuntimeSettings) {
+export async function startTurn(session: Session, prompt: string, settings?: RuntimeSettings, language: Language = defaultLanguage) {
   if (session.controller || session.deleting || session.deleted) return false;
   const controller = new AbortController();
   session.controller = controller;
@@ -537,7 +540,7 @@ export async function startTurn(session: Session, prompt: string, settings?: Run
   }
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout)]);
   const workSignal = AbortSignal.any([signal, AbortSignal.timeout(turnTimeout - summaryReserve)]);
-  void executeTurn(session, prompt, signal, workSignal, settings)
+  void executeTurn(session, prompt, signal, workSignal, language, settings)
     .catch((error: unknown) => console.error("Agent session", session.info.id, error));
   return true;
 }

@@ -8,7 +8,9 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useLanguage } from "./language";
 import { McpSettings } from "./mcp-settings";
+import { parseLanguage, translateToolOutput, type Language } from "@/lib/i18n";
 import { stripToolMarkup } from "@/lib/model-text";
 import type { AgentEvent, McpServerCheck, McpServerConfig, Project, RepositoryIndex, RunStatus, SessionInfo, Settings, SettingsFields, SettingsView, WorkspaceKind } from "@/lib/types";
 
@@ -22,6 +24,7 @@ const statusNames: Record<RunStatus, string> = {
   idle: "待发送", running: "运行中", done: "已完成", partial: "待继续", failed: "运行失败", cancelled: "已停止",
 };
 const settingsTabs = [
+  { id: "general", label: "通用" },
   { id: "model", label: "模型服务" },
   { id: "retrieval", label: "PostgreSQL 与仓库检索" },
   { id: "extensions", label: "MCP 与 Skills" },
@@ -40,6 +43,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 function SettingsDialog({ project, projects, onClose, onSave }: {
   project?: Project; projects: Project[]; onClose: () => void; onSave: (settings: Settings) => void;
 }) {
+  const { language, setLanguage, t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const skillFile = useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = useState<(typeof settingsTabs)[number]["id"]>("model");
@@ -177,10 +181,10 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
     if (!locked) onClose();
   }}>
     <div className="settings-heading">
-      <Settings2 size={20} aria-hidden="true" /><h2 id="settings-title">设置</h2>
-      <button className="icon-button" aria-label="关闭设置" onClick={onClose} disabled={locked}><X size={20} /></button>
+      <Settings2 size={20} aria-hidden="true" /><h2 id="settings-title">{t("设置")}</h2>
+      <button className="icon-button" aria-label={t("关闭设置")} onClick={onClose} disabled={locked}><X size={20} /></button>
     </div>
-    <div className="settings-tabs" role="tablist" aria-label="设置分类" onKeyDown={(event) => {
+    <div className="settings-tabs" role="tablist" aria-label={t("设置分类")} onKeyDown={(event) => {
       const index = settingsTabs.findIndex(({ id }) => id === activeTab);
       const last = settingsTabs.length - 1;
       const next = event.key === "ArrowRight" ? (index + 1) % settingsTabs.length
@@ -194,80 +198,90 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
     }}>
       {settingsTabs.map(({ id, label }) => <button key={id} type="button" role="tab" id={"settings-tab-" + id}
         aria-controls="settings-panel" aria-selected={activeTab === id} tabIndex={activeTab === id ? 0 : -1}
-        onClick={() => setActiveTab(id)}>{label}</button>)}
+        onClick={() => setActiveTab(id)}>{t(label)}</button>)}
     </div>
     <form className="settings-form" onChange={() => { setDirty(true); setNotice(""); }} onSubmit={(event) => void save(event)}>
       <div className="settings-body" id="settings-panel" role="tabpanel" aria-labelledby={"settings-tab-" + activeTab}>
-        {settings ? <>
+        {activeTab === "general" ? <fieldset className="settings-group" disabled={locked}>
+          <label className="settings-field">{t("界面语言")}
+            <select value={language} onChange={(event) => {
+              event.stopPropagation();
+              setLanguage(parseLanguage(event.target.value));
+            }}>
+              <option value="zh-CN" lang="zh-CN">简体中文</option>
+              <option value="en" lang="en">English</option>
+            </select>
+          </label>
+        </fieldset> : settings ? <>
           {activeTab === "model" ? <fieldset className="settings-group" disabled={locked}>
-            <label className="settings-field">API 地址
+            <label className="settings-field">{t("API 地址")}
               <input value={settings.baseUrl} inputMode="url" maxLength={2000} placeholder="https://api.deepseek.com/v1"
                 onChange={(event) => change("baseUrl", event.target.value)} />
-              <small>填写模型服务的基础地址，例如 https://api.deepseek.com/v1。</small>
+              <small>{t("填写模型服务的基础地址，例如 https://api.deepseek.com/v1。")}</small>
             </label>
-            <label className="settings-field">模型名称
-              <input value={settings.model} maxLength={200} placeholder="填写服务商提供的模型名称"
+            <label className="settings-field">{t("模型名称")}
+              <input value={settings.model} maxLength={200} placeholder={t("填写服务商提供的模型名称")}
                 onChange={(event) => change("model", event.target.value)} />
             </label>
-            <label className="settings-field">API 密钥
+            <label className="settings-field">{t("API 密钥")}
               <input type="password" autoComplete="new-password" value={apiKey} maxLength={8000} disabled={clearApiKey}
-                placeholder={settings.hasApiKey ? "已保存密钥，留空继续使用" : "免密钥的服务可以留空"}
+                placeholder={settings.hasApiKey ? t("已保存密钥，留空继续使用") : t("免密钥的服务可以留空")}
                 onChange={(event) => setApiKey(event.target.value)} />
             </label>
             {settings.hasApiKey ? <label className="settings-checkbox">
               <input type="checkbox" checked={clearApiKey} onChange={(event) => {
                 setClearApiKey(event.target.checked);
                 if (event.target.checked) setApiKey("");
-              }} />清除已保存的密钥
+              }} />{t("清除已保存的密钥")}
             </label> : null}
           </fieldset> : null}
           {activeTab === "retrieval" ? <fieldset className="settings-group" disabled={locked}>
-            <label className="settings-field">PostgreSQL 连接串
+            <label className="settings-field">{t("PostgreSQL 连接串")}
               <input type="password" autoComplete="new-password" value={databaseUrl} maxLength={4000} disabled={clearDatabaseUrl}
-                placeholder={settings.hasDatabaseUrl ? "已保存连接串，留空继续使用" : "postgresql://用户名:密码@主机:5432/数据库"}
+                placeholder={settings.hasDatabaseUrl ? t("已保存连接串，留空继续使用") : t("postgresql://用户名:密码@主机:5432/数据库")}
                 onChange={(event) => setDatabaseUrl(event.target.value)} />
             </label>
             {settings.hasDatabaseUrl ? <label className="settings-checkbox">
               <input type="checkbox" checked={clearDatabaseUrl} onChange={(event) => {
                 setClearDatabaseUrl(event.target.checked);
                 if (event.target.checked) setDatabaseUrl("");
-              }} />清除已保存的连接串
+              }} />{t("清除已保存的连接串")}
             </label> : null}
-            <label className="settings-field">向量 API 地址
-              <input value={settings.embeddingsBaseUrl} maxLength={2000} inputMode="url" placeholder="填写兼容 Embeddings API 的基础地址"
+            <label className="settings-field">{t("向量 API 地址")}
+              <input value={settings.embeddingsBaseUrl} maxLength={2000} inputMode="url" placeholder={t("填写兼容 Embeddings API 的基础地址")}
                 onChange={(event) => change("embeddingsBaseUrl", event.target.value)} />
             </label>
-            <label className="settings-field">向量模型名称
-              <input value={settings.embeddingsModel} maxLength={200} placeholder="填写向量服务商提供的模型名称"
+            <label className="settings-field">{t("向量模型名称")}
+              <input value={settings.embeddingsModel} maxLength={200} placeholder={t("填写向量服务商提供的模型名称")}
                 onChange={(event) => change("embeddingsModel", event.target.value)} />
             </label>
-            <label className="settings-field">向量 API 密钥
+            <label className="settings-field">{t("向量 API 密钥")}
               <input type="password" autoComplete="new-password" value={embeddingsApiKey} maxLength={8000} disabled={clearEmbeddingsApiKey}
-                placeholder={settings.hasEmbeddingsApiKey ? "已保存密钥，留空继续使用" : "免密钥的服务可以留空"}
+                placeholder={settings.hasEmbeddingsApiKey ? t("已保存密钥，留空继续使用") : t("免密钥的服务可以留空")}
                 onChange={(event) => setEmbeddingsApiKey(event.target.value)} />
             </label>
             {settings.hasEmbeddingsApiKey ? <label className="settings-checkbox">
               <input type="checkbox" checked={clearEmbeddingsApiKey} onChange={(event) => {
                 setClearEmbeddingsApiKey(event.target.checked);
                 if (event.target.checked) setEmbeddingsApiKey("");
-              }} />清除已保存的向量密钥
+              }} />{t("清除已保存的向量密钥")}
             </label> : null}
-            <label className="settings-field">索引项目
+            <label className="settings-field">{t("索引项目")}
               <select value={indexProjectId} disabled={!gitProjects.length} onChange={(event) => {
                 event.stopPropagation();
                 setIndexProjectId(event.target.value);
                 setNotice("");
                 setError("");
               }}>
-                <option value="">{gitProjects.length ? "选择一个 Git 项目" : "暂无 Git 项目"}</option>
+                <option value="">{gitProjects.length ? t("选择一个 Git 项目") : t("暂无 Git 项目")}</option>
                 {gitProjects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
-              <small>{gitProjects.length ? "索引按项目建立。仓库片段会发送给向量服务，并保存在 PostgreSQL。"
-                : "在左侧创建一个关联 Git 仓库的项目后，即可建立索引。"}</small>
+              <small>{gitProjects.length ? t("索引按项目建立。仓库片段会发送给向量服务，并保存在 PostgreSQL。")
+                : t("在左侧创建一个关联 Git 仓库的项目后，即可建立索引。")}</small>
             </label>
             <div className="settings-index-actions">
-              <button type="button" className="settings-cancel" disabled={!indexReady || dirty} onClick={() => void repositoryIndex(false)}>检查索引</button>
-              <button type="button" className="settings-cancel" disabled={!indexReady || dirty} onClick={() => void repositoryIndex(true)}>建立或更新索引</button>
+              <button type="button" className="settings-cancel" disabled={!indexReady || dirty} onClick={() => void repositoryIndex(false)}>{t("检查索引")}</button>
+              <button type="button" className="settings-cancel" disabled={!indexReady || dirty} onClick={() => void repositoryIndex(true)}>{t("建立或更新索引")}</button>
             </div>
           </fieldset> : null}
           {activeTab === "extensions" ? <>
@@ -278,8 +292,8 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
             }} />
             <fieldset className="settings-group extension-group" disabled={locked}>
               <div className="extension-heading">
-                <div><h3>Skills</h3><p className="settings-hint">给 Agent 一份可重复使用的做事步骤，例如怎么审查代码。</p></div>
-                <button className="settings-cancel mcp-button" type="button" onClick={() => skillFile.current?.click()}>导入 SKILL.md</button>
+                <div><h3>Skills</h3><p className="settings-hint">{t("给 Agent 一份可重复使用的做事步骤，例如怎么审查代码。")}</p></div>
+                <button className="settings-cancel mcp-button" type="button" onClick={() => skillFile.current?.click()}>{t("导入 SKILL.md")}</button>
                 <input ref={skillFile} type="file" hidden accept=".md,text/markdown" onChange={(event) => {
                   event.stopPropagation();
                   const file = event.currentTarget.files?.[0];
@@ -287,55 +301,55 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
                   if (file) void importSkill(file);
                 }} />
               </div>
-              <p className="settings-hint">导入后，在模型对话里发 <code>/skill</code> 查看，或发 <code>/skill 名称 任务</code> 指定使用。</p>
+              <p className="settings-hint">{t("导入后，在模型对话里发 /skill 查看，或发 /skill 名称 任务 指定使用。")}</p>
               <details className="extension-details">
-                <summary>查看 Skills 存放目录</summary>
-                <label className="settings-field">个人 Skills 目录
+                <summary>{t("查看 Skills 存放目录")}</summary>
+                <label className="settings-field">{t("个人 Skills 目录")}
                   <input readOnly value={settings.skillsDirectory} onFocus={(event) => event.currentTarget.select()} />
-                  <small>如果 Skill 还带参考资料或脚本，将整个 Skill 文件夹放到这里。</small>
+                  <small>{t("如果 Skill 还带参考资料或脚本，将整个 Skill 文件夹放到这里。")}</small>
                 </label>
-                <p className="settings-hint">项目里的 Skill 放在 <code>.agents/skills</code> 或 <code>.claude/skills</code>，每个 Skill 使用自己的文件夹。</p>
+                <p className="settings-hint">{t("项目里的 Skill 放在 .agents/skills 或 .claude/skills，每个 Skill 使用自己的文件夹。")}</p>
               </details>
               <label className="settings-checkbox">
                 <input type="checkbox" checked={settings.projectSkillsEnabled} onChange={(event) => {
                   const enabled = event.target.checked;
                   setSettings((current) => current ? { ...current, projectSkillsEnabled: enabled } : current);
-                }} />读取项目中的 Skills
+                }} />{t("读取项目中的 Skills")}
               </label>
             </fieldset>
           </> : null}
           {activeTab === "tracing" ? <fieldset className="settings-group" disabled={locked}>
             <label className="settings-checkbox">
               <input type="checkbox" checked={settings.langSmith.enabled} disabled={clearLangSmithKey}
-                onChange={(event) => changeLangSmith({ enabled: event.target.checked })} />启用运行追踪
+                onChange={(event) => changeLangSmith({ enabled: event.target.checked })} />{t("启用运行追踪")}
             </label>
             <label className="settings-field">LangSmith Agent ID
-              <input value={settings.langSmith.agentId} maxLength={63} placeholder="例如 local-coding-agent"
+              <input value={settings.langSmith.agentId} maxLength={63} placeholder={t("例如 local-coding-agent")}
                 autoCapitalize="none" spellCheck={false} onChange={(event) => changeLangSmith({ agentId: event.target.value })} />
-              <small>先在 LangSmith 点「Connect an agent」，填这里的是登记时的 Agent ID。</small>
+              <small>{t("先在 LangSmith 点「Connect an agent」，填这里的是登记时的 Agent ID。")}</small>
             </label>
-            <label className="settings-field">追踪环境
+            <label className="settings-field">{t("追踪环境")}
               <select value={settings.langSmith.environment} onChange={(event) =>
                 changeLangSmith({ environment: event.target.value as SettingsView["langSmith"]["environment"] })}>
-                <option value="local">Local（本机）</option>
-                <option value="development">Development（开发）</option>
-                <option value="staging">Staging（预发布）</option>
-                <option value="production">Production（生产）</option>
+                <option value="local">{t("Local（本机）")}</option>
+                <option value="development">{t("Development（开发）")}</option>
+                <option value="staging">{t("Staging（预发布）")}</option>
+                <option value="production">{t("Production（生产）")}</option>
               </select>
             </label>
-            <label className="settings-field">数据地区
+            <label className="settings-field">{t("数据地区")}
               <select value={settings.langSmith.region} onChange={(event) => changeLangSmith({ region: event.target.value === "eu" ? "eu" : "us" })}>
-                <option value="us">美国</option>
-                <option value="eu">欧盟</option>
+                <option value="us">{t("美国")}</option>
+                <option value="eu">{t("欧盟")}</option>
               </select>
             </label>
-            <label className="settings-field">工作区 ID（选填）
-              <input value={settings.langSmith.workspaceId} maxLength={36} placeholder="组织级密钥请填写对应工作区 ID"
+            <label className="settings-field">{t("工作区 ID（选填）")}
+              <input value={settings.langSmith.workspaceId} maxLength={36} placeholder={t("组织级密钥请填写对应工作区 ID")}
                 onChange={(event) => changeLangSmith({ workspaceId: event.target.value })} />
             </label>
-            <label className="settings-field">LangSmith API 密钥
+            <label className="settings-field">{t("LangSmith API 密钥")}
               <input type="password" autoComplete="new-password" value={langSmithKey} maxLength={8000} disabled={clearLangSmithKey}
-                placeholder={settings.langSmith.hasApiKey ? "已保存密钥，留空继续使用" : "填写 LangSmith API 密钥"}
+                placeholder={settings.langSmith.hasApiKey ? t("已保存密钥，留空继续使用") : t("填写 LangSmith API 密钥")}
                 onChange={(event) => setLangSmithKey(event.target.value)} />
             </label>
             {settings.langSmith.hasApiKey ? <label className="settings-checkbox">
@@ -345,23 +359,24 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
                   setLangSmithKey("");
                   changeLangSmith({ enabled: false });
                 }
-              }} />清除已保存的 LangSmith 密钥
+              }} />{t("清除已保存的 LangSmith 密钥")}
             </label> : null}
-            <p className="settings-hint">发送模型名、工具名、耗时、结果状态和可用的 Token 计数。聊天正文和代码片段保留在本机记录中。</p>
+            <p className="settings-hint">{t("发送模型名、工具名、耗时、结果状态和可用的 Token 计数。聊天正文和代码片段保留在本机记录中。")}</p>
           </fieldset> : null}
-        </> : !error ? <p role="status">正在读取设置…</p> : null}
-        {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{error}</div> : null}
+        </> : !error ? <p role="status">{t("正在读取设置…")}</p> : null}
+        {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{t(error)}</div> : null}
       </div>
       <div className="settings-actions">
-        <span className="settings-feedback" role="status">{notice}</span>
-        <button type="button" className="settings-cancel" disabled={locked} onClick={onClose}>关闭</button>
-        <button type="submit" className="settings-save" disabled={!settings || locked}>{saving ? "正在保存…" : "保存设置"}</button>
+        <span className="settings-feedback" role="status">{t(notice)}</span>
+        <button type="button" className="settings-cancel" disabled={locked} onClick={onClose}>{t("关闭")}</button>
+        <button type="submit" className="settings-save" disabled={!settings || locked}>{saving ? t("正在保存…") : t("保存设置")}</button>
       </div>
     </form>
   </dialog>;
 }
 
 function ProjectDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (project: Project) => void }) {
+  const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [folderPath, setFolderPath] = useState("");
@@ -393,33 +408,34 @@ function ProjectDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (
     event.preventDefault();
     if (!saving) onClose();
   }}>
-    <div className="settings-heading"><FolderPlus size={20} aria-hidden="true" /><h2 id="project-title">新建项目</h2>
-      <button className="icon-button" disabled={saving} aria-label="关闭" onClick={onClose}><X size={20} /></button>
+    <div className="settings-heading"><FolderPlus size={20} aria-hidden="true" /><h2 id="project-title">{t("新建项目")}</h2>
+      <button className="icon-button" disabled={saving} aria-label={t("关闭")} onClick={onClose}><X size={20} /></button>
     </div>
     <form className="settings-form" onSubmit={(event) => void create(event)}>
       <div className="settings-body">
-        <label className="settings-field">本机文件夹
-          <input autoFocus required value={folderPath} disabled={saving} maxLength={2000} placeholder={"例如 D:/projects/my-app"}
+        <label className="settings-field">{t("本机文件夹")}
+          <input autoFocus required value={folderPath} disabled={saving} maxLength={2000} placeholder={t("例如 D:/projects/my-app")}
             onChange={(event) => setFolderPath(event.target.value)} />
-          <small>粘贴文件夹的完整路径。支持普通文件夹和 Git 仓库。</small>
+          <small>{t("粘贴文件夹的完整路径。支持普通文件夹和 Git 仓库。")}</small>
         </label>
-        <label className="settings-field">项目名称（选填）
-          <input value={name} disabled={saving} maxLength={80} placeholder="默认使用文件夹名称" onChange={(event) => setName(event.target.value)} />
+        <label className="settings-field">{t("项目名称（选填）")}
+          <input value={name} disabled={saving} maxLength={80} placeholder={t("默认使用文件夹名称")} onChange={(event) => setName(event.target.value)} />
         </label>
-        <label className="settings-field">测试命令（选填）
-          <input value={testCommand} disabled={saving} maxLength={8000} placeholder={'例如 ["node","--test"]'} onChange={(event) => setTestCommand(event.target.value)} />
+        <label className="settings-field">{t("测试命令（选填）")}
+          <input value={testCommand} disabled={saving} maxLength={8000} placeholder={t("例如 [\"node\",\"--test\"]")} onChange={(event) => setTestCommand(event.target.value)} />
         </label>
-        {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{error}</div> : null}
+        {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{t(error)}</div> : null}
       </div>
       <div className="settings-actions">
-        <button type="button" className="settings-cancel" disabled={saving} onClick={onClose}>取消</button>
-        <button type="submit" className="settings-save" disabled={saving || !folderPath.trim()}>{saving ? "正在创建…" : "创建项目"}</button>
+        <button type="button" className="settings-cancel" disabled={saving} onClick={onClose}>{t("取消")}</button>
+        <button type="submit" className="settings-save" disabled={saving || !folderPath.trim()}>{saving ? t("正在创建…") : t("创建项目")}</button>
       </div>
     </form>
   </dialog>;
 }
 
 function DeleteConversationDialog({ session, onClose, onDelete }: { session: SessionInfo; onClose: () => void; onDelete: () => void }) {
+  const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
@@ -446,15 +462,15 @@ function DeleteConversationDialog({ session, onClose, onDelete }: { session: Ses
     event.preventDefault();
     if (!deleting) onClose();
   }}>
-    <div className="settings-heading"><Trash2 size={19} aria-hidden="true" /><h2 id="delete-title">删除对话</h2></div>
+    <div className="settings-heading"><Trash2 size={19} aria-hidden="true" /><h2 id="delete-title">{t("删除对话")}</h2></div>
     <form className="settings-form" onSubmit={(event) => void remove(event)}>
       <div className="settings-body">
-        <p>将「{session.title}」移出历史对话？代码改动会保留在独立工作目录。</p>
-        {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{error}</div> : null}
+        <p>{t("将「${title}」移出历史对话？代码改动会保留在独立工作目录。", { title: session.title })}</p>
+        {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{t(error)}</div> : null}
       </div>
       <div className="settings-actions">
-        <button type="button" className="settings-cancel" autoFocus disabled={deleting} onClick={onClose}>取消</button>
-        <button type="submit" className="settings-danger" disabled={deleting}>{deleting ? "正在删除…" : "删除对话"}</button>
+        <button type="button" className="settings-cancel" autoFocus disabled={deleting} onClick={onClose}>{t("取消")}</button>
+        <button type="submit" className="settings-danger" disabled={deleting}>{deleting ? t("正在删除…") : t("删除对话")}</button>
       </div>
     </form>
   </dialog>;
@@ -471,23 +487,24 @@ function mergeEvents(current: AgentEvent[], incoming: AgentEvent[]) {
   return [...events.values()].sort((a, b) => a.id - b.id);
 }
 
-function prettyTime(date: string) {
-  return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(date));
+function prettyTime(date: string, language: Language) {
+  return new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(date));
 }
 
 function ToolActivity({ event, result }: {
   event: Extract<AgentEvent, { type: "tool-start" }>;
   result?: Extract<AgentEvent, { type: "tool-end" }>;
 }) {
+  const { language, t } = useLanguage();
   return <details className="activity-card">
     <summary>
       {result ? result.ok ? <Check size={15} className="success" /> : <CircleAlert size={15} className="warning" /> :
         <LoaderCircle size={15} className="spin muted" />}
-      <span className="activity-name">{event.tool}</span>
+      <span className="activity-name">{t(event.tool)}</span>
       <span className="activity-path">{event.text}</span>
       <ChevronDown size={14} className="activity-chevron" />
     </summary>
-    <pre>{result?.text || "正在执行…"}</pre>
+    <pre>{result?.text ? translateToolOutput(language, event.tool, result.text) : t("正在执行…")}</pre>
   </details>;
 }
 
@@ -497,52 +514,54 @@ function InstallationCard({ event, result, disabled, onDecision }: {
   disabled: boolean;
   onDecision: (approve: boolean) => void;
 }) {
+  const { t } = useLanguage();
   const installation = event.installation;
   const server = installation.kind === "mcp" ? installation.server : undefined;
   const launch = server?.transport === "stdio";
-  return <section className="installation-card" aria-label="扩展安装方案">
+  return <section className="installation-card" aria-label={t("扩展安装方案")}>
     <div className="installation-title">
       <Download size={16} aria-hidden="true" />
-      <h3>{server ? `安装 MCP · ${server.id}` : "安装 Skill"}</h3>
+      <h3>{server ? t("安装 MCP · ${id}", { id: server.id }) : t("安装 Skill")}</h3>
     </div>
     <dl>
-      <dt>{launch ? "本机启动命令" : "来源"}</dt>
+      <dt>{launch ? t("本机启动命令") : t("来源")}</dt>
       <dd>{installation.kind === "skill" ? installation.source
         : installation.server.transport === "http" ? installation.server.url
         : [installation.server.command, ...(installation.server.args ?? []).map((arg) => JSON.stringify(arg))].join(" ")}</dd>
-      {server?.transport === "http" && server.tokenEnv ? <><dt>读取令牌变量</dt><dd>{server.tokenEnv}</dd></> : null}
-      {server?.transport === "stdio" && server.env?.length ? <><dt>传递环境变量</dt><dd>{server.env.join("、")}</dd></> : null}
-      {server ? <><dt>开启工具</dt><dd>{server.tools.includes("*") ? "开启此次发现的可用工具，可能包括写入操作" : server.tools.join("、")}</dd></> : null}
+      {server?.transport === "http" && server.tokenEnv ? <><dt>{t("读取令牌变量")}</dt><dd>{server.tokenEnv}</dd></> : null}
+      {server?.transport === "stdio" && server.env?.length ? <><dt>{t("传递环境变量")}</dt><dd>{server.env.join("、")}</dd></> : null}
+      {server ? <><dt>{t("开启工具")}</dt><dd>{server.tools.includes("*") ? t("开启此次发现的可用工具，可能包括写入操作") : server.tools.join("、")}</dd></> : null}
     </dl>
     {!result ? <>
-      <p>{launch ? "确认后会下载或使用本机缓存中的 npm 包，并以当前系统用户运行服务。"
-        : server ? "确认后会连接此地址并保存服务配置。" : "确认后会下载到个人 Skills 目录。"}</p>
+      <p>{launch ? t("确认后会下载或使用本机缓存中的 npm 包，并以当前系统用户运行服务。")
+        : server ? t("确认后会连接此地址并保存服务配置。") : t("确认后会下载到个人 Skills 目录。")}</p>
       <div className="settings-index-actions">
-        <button type="button" className="settings-save" disabled={disabled} onClick={() => onDecision(true)}>确认安装</button>
-        <button type="button" className="settings-cancel" disabled={disabled} onClick={() => onDecision(false)}>取消</button>
+        <button type="button" className="settings-save" disabled={disabled} onClick={() => onDecision(true)}>{t("确认安装")}</button>
+        <button type="button" className="settings-cancel" disabled={disabled} onClick={() => onDecision(false)}>{t("取消")}</button>
       </div>
     </> : <p className={result.state === "failed" ? "extension-error" : ""} role="status">
-      {result.state === "installing" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : null}{result.text}
+      {result.state === "installing" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : null}{t(result.text)}
     </p>}
   </section>;
 }
 
 function ChatMessage({ event }: { event: Extract<AgentEvent, { type: "user" | "assistant" | "error" }> }) {
+  const { language, t } = useLanguage();
   const isUser = event.type === "user";
   const error = event.type === "error";
   const replyText = event.type === "assistant" ? stripToolMarkup(event.text) : event.text;
   const displayText = event.type === "assistant" && !replyText.trim() && event.text.trim()
-    ? "模型返回了无法显示的工具标记。可以在同一对话里继续。" : replyText;
+    ? t("模型返回了无法显示的工具标记。可以在同一对话里继续。") : replyText;
   return <article className={"message " + (isUser ? "message-user" : "")}>
     <div className={"avatar " + (isUser ? "avatar-user" : error ? "avatar-error" : "")}>
-      {isUser ? "你" : error ? <CircleAlert size={16} /> : <Bot size={17} />}
+      {isUser ? t("你") : error ? <CircleAlert size={16} /> : <Bot size={17} />}
     </div>
     <div className="message-content">
-      <div className="message-label">{isUser ? "你" : "代码助手"} <time dateTime={event.at}>{prettyTime(event.at)}</time></div>
-      {isUser || error ? <div className={error ? "message-error" : "message-text"}>{event.text}</div> :
+      <div className="message-label">{isUser ? t("你") : t("代码助手")} <time dateTime={event.at}>{prettyTime(event.at, language)}</time></div>
+      {isUser || error ? <div className={error ? "message-error" : "message-text"}>{error ? t(event.text) : event.text}</div> :
         <div className="markdown"><Markdown remarkPlugins={[remarkGfm]} disallowedElements={["img"]} components={{
           a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
-          table: ({ children }) => <div className="markdown-table-scroll" role="region" aria-label="表格" tabIndex={0}>
+          table: ({ children }) => <div className="markdown-table-scroll" role="region" aria-label={t("表格")} tabIndex={0}>
             <table>{children}</table>
           </div>,
         }}>{displayText}</Markdown></div>}
@@ -555,6 +574,7 @@ function diffSections(patch: string) {
 }
 
 function DiffView({ patch, files }: { patch: string; files: string[] }) {
+  const { t } = useLanguage();
   const [file, setFile] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const activeFile = file && files.includes(file) ? file : null;
@@ -565,14 +585,14 @@ function DiffView({ patch, files }: { patch: string; files: string[] }) {
   if (!files.length) {
     return <div className="inspector-empty">
       <div className="empty-icon"><GitCompareArrows size={23} strokeWidth={1.55} /></div>
-      <p>暂无文件改动</p>
-      <span>助手修改的文件会显示在这里。</span>
+      <p>{t("暂无文件改动")}</p>
+      <span>{t("助手修改的文件会显示在这里。")}</span>
     </div>;
   }
   return <div className="diff-body">
     <div className="diff-meta">
-      <button className={!activeFile ? "diff-all is-selected" : "diff-all"} onClick={() => setFile(null)}>全部文件 <span>{files.length}</span></button>
-      <button className="icon-button" title="复制当前改动" aria-label="复制当前改动" disabled={!shown}
+      <button className={!activeFile ? "diff-all is-selected" : "diff-all"} onClick={() => setFile(null)}>{t("全部文件")} <span>{files.length}</span></button>
+      <button className="icon-button" title={t("复制当前改动")} aria-label={t("复制当前改动")} disabled={!shown}
         onClick={() => {
           void navigator.clipboard.writeText(shown).then(() => {
             setCopied(true);
@@ -584,7 +604,7 @@ function DiffView({ patch, files }: { patch: string; files: string[] }) {
       {files.map((name) => <button key={name} className={activeFile === name ? "file is-selected" : "file"}
         onClick={() => setFile(name)} title={name}><FileCode2 size={15} /><span>{name}</span></button>)}
     </div>
-    <div className="diff-code" aria-label="代码改动对比">
+    <div className="diff-code" aria-label={t("代码改动对比")}>
       {shown.split("\n").map((line, index) => <div key={index} className={
         line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") || line.startsWith("diff ")
           ? "diff-line diff-context" : line.startsWith("+") ? "diff-line diff-added" : line.startsWith("-")
@@ -595,6 +615,7 @@ function DiffView({ patch, files }: { patch: string; files: string[] }) {
 }
 
 export function Workbench() {
+  const { t } = useLanguage();
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [draftProjectId, setDraftProjectId] = useState<string>();
@@ -623,7 +644,7 @@ export function Workbench() {
   const project = projects.find((item) => item.id === (active ? active.projectId : draftProjectId));
   const selectedWorkspace = active?.workspace ?? (project ? "repository" : workspace);
   const repository = active ? active.repositoryName : project?.name;
-  const workspaceLabel = project?.name ?? (selectedWorkspace === "demo" ? "示例仓库" : repository ?? "通用对话");
+  const workspaceLabel = project?.name ?? (selectedWorkspace === "demo" ? t("示例仓库") : repository ?? t("通用对话"));
   const diff = events.findLast((event) => event.type === "diff");
   const toolResults = new Map(events.flatMap((event) => event.type === "tool-end" ? [[event.callId, event] as const] : []));
   const installResults = new Map(events.flatMap((event) => event.type === "install-result" ? [[event.requestId, event] as const] : []));
@@ -787,53 +808,53 @@ export function Workbench() {
         <MessageSquare size={15} aria-hidden="true" /><span>{session.title}</span>
         {session.status === "running" ? <span className="running-dot" /> : null}
       </button>
-      <button className="icon-button session-delete" aria-label={"删除对话：" + session.title}
-        title="删除对话" onClick={() => setDeleteTarget(session)}><Trash2 size={14} /></button>
+      <button className="icon-button session-delete" aria-label={t("删除对话：") + session.title}
+        title={t("删除对话")} onClick={() => setDeleteTarget(session)}><Trash2 size={14} /></button>
     </div>;
   }
 
   const standaloneSessions = sessions.filter((session) => !session.projectId);
 
   return <div className="workbench">
-    {navOpen || inspectorOpen ? <button className="mobile-backdrop" aria-label="关闭侧栏" onClick={() => {
+    {navOpen || inspectorOpen ? <button className="mobile-backdrop" aria-label={t("关闭侧栏")} onClick={() => {
       setNavOpen(false); setInspectorOpen(false);
     }} /> : null}
-    <aside className={"sidebar" + (navOpen ? " is-open" : "")} aria-label="项目和对话">
-      <div className="brand"><span className="brand-icon"><Terminal size={20} strokeWidth={2.25} /></span><span>代码助手</span></div>
+    <aside className={"sidebar" + (navOpen ? " is-open" : "")} aria-label={t("项目和对话")}>
+      <div className="brand"><span className="brand-icon"><Terminal size={20} strokeWidth={2.25} /></span><span>{t("代码助手")}</span></div>
       <div className="sidebar-actions">
-        <button className="new-chat" onClick={() => newChat()}><Plus size={17} /><span>新建对话</span></button>
-        <button className="new-chat" onClick={() => setProjectOpen(true)}><FolderPlus size={17} /><span>新建项目</span></button>
+        <button className="new-chat" onClick={() => newChat()}><Plus size={17} /><span>{t("新建对话")}</span></button>
+        <button className="new-chat" onClick={() => setProjectOpen(true)}><FolderPlus size={17} /><span>{t("新建项目")}</span></button>
       </div>
       <div className="sessions">
         {projects.length ? <section className="project-list" aria-labelledby="sidebar-projects">
-          <h2 id="sidebar-projects">项目</h2>
+          <h2 id="sidebar-projects">{t("项目")}</h2>
           {projects.map((item) => <div key={item.id} className="project-group">
             <div className={"project-row" + (project?.id === item.id ? " is-selected" : "")}>
               <button className="project-item" onClick={() => { if (project?.id !== item.id) newChat(item.id); else setNavOpen(false); }}
                 title={item.folderPath} aria-current={project?.id === item.id ? "true" : undefined}>
                 <FolderOpen size={16} aria-hidden="true" /><span>{item.name}</span>
               </button>
-              <button className="icon-button project-add-chat" title="在项目中开启对话"
-                aria-label={"在项目中开启对话：" + item.name} onClick={() => newChat(item.id)}><Plus size={16} /></button>
+              <button className="icon-button project-add-chat" title={t("在项目中开启对话")}
+                aria-label={t("在项目中开启对话：") + item.name} onClick={() => newChat(item.id)}><Plus size={16} /></button>
             </div>
             <div className="project-sessions">{sessions.filter((session) => session.projectId === item.id).map(sessionRow)}</div>
           </div>)}
         </section> : null}
-        <h2>历史对话</h2>
-        {standaloneSessions.length ? standaloneSessions.map(sessionRow) : <p className="empty-sessions">暂无独立对话</p>}
+        <h2>{t("历史对话")}</h2>
+        {standaloneSessions.length ? standaloneSessions.map(sessionRow) : <p className="empty-sessions">{t("暂无独立对话")}</p>}
       </div>
       <div className="sidebar-bottom">
-        <div className="local-label"><span className="local-dot" /> 本机运行</div>
-        <button className="settings-trigger" onClick={() => setConfigOpen(true)}><Settings2 size={17} aria-hidden="true" />设置</button>
+        <div className="local-label"><span className="local-dot" /> {t("本机运行")}</div>
+        <button className="settings-trigger" onClick={() => setConfigOpen(true)}><Settings2 size={17} aria-hidden="true" />{t("设置")}</button>
       </div>
     </aside>
 
     <main className="main-pane">
       <header className="topbar">
-        <button className="icon-button mobile-only" aria-label="打开会话" onClick={() => setNavOpen(true)}><Menu size={20} /></button>
-        <div className="topbar-title"><span>{[project?.name, active?.title || "新建对话"].filter(Boolean).join(" / ")}</span></div>
-        {active ? <div className={"status-pill status-" + status}><span />{statusNames[status]}</div> : null}
-        <button className="icon-button mobile-only inspector-toggle" aria-label="打开代码审查" onClick={() => setInspectorOpen(true)}><PanelRight size={19} /></button>
+        <button className="icon-button mobile-only" aria-label={t("打开会话")} onClick={() => setNavOpen(true)}><Menu size={20} /></button>
+        <div className="topbar-title"><span>{[project?.name, active?.title || t("新建对话")].filter(Boolean).join(" / ")}</span></div>
+        {active ? <div className={"status-pill status-" + status}><span />{t(statusNames[status])}</div> : null}
+        <button className="icon-button mobile-only inspector-toggle" aria-label={t("打开代码审查")} onClick={() => setInspectorOpen(true)}><PanelRight size={19} /></button>
       </header>
 
       <div className={"transcript" + (events.length ? "" : " transcript-home")} ref={transcript}>
@@ -855,40 +876,40 @@ export function Workbench() {
             if (event.type === "status" && (event.traceUpload || event.traceId || event.status === "partial" || event.text.startsWith("服务曾中断"))) {
               const upload = event.traceUpload;
               return <div className="notice trace-notice" key={event.id}>
-                {event.text}
+                {t(event.text)}
                 {upload?.status === "uploaded" ? <span>
                   <a href={upload.region === "eu" ? "https://eu.smith.langchain.com/" : "https://smith.langchain.com/"}
-                    target="_blank" rel="noreferrer">LangSmith 已接收</a>
+                    target="_blank" rel="noreferrer">{t("LangSmith 已接收")}</a>
                   {" · "}{upload.agentId} / {upload.environment} · <code>{upload.id}</code>
                 </span> : null}
-                {upload?.status === "failed" ? <span className="trace-failed">LangSmith 上传失败。{upload.message}</span> : null}
-                {event.traceId && !upload ? <span>历史追踪 ID <code>{event.traceId}</code> · 上传结果未知</span> : null}
+                {upload?.status === "failed" ? <span className="trace-failed">{t("LangSmith 上传失败。")}{t(upload.message)}</span> : null}
+                {event.traceId && !upload ? <span>{t("历史追踪 ID")} <code>{event.traceId}</code> {t("· 上传结果未知")}</span> : null}
               </div>;
             }
             return null;
           })}
           {status === "running" && lastEvent?.type !== "tool-start" && lastEvent?.type !== "assistant-delta" ?
-            <div className="processing"><LoaderCircle size={15} className="spin" /> 正在处理任务</div> : null}
+            <div className="processing"><LoaderCircle size={15} className="spin" /> {t("正在处理任务")}</div> : null}
         </div> : <section className="welcome">
           <span className="welcome-icon"><Code2 size={29} strokeWidth={1.8} /></span>
-          <h1>今天想改点什么？</h1>
-          <p>{selectedWorkspace === "demo" ? "可以提问、读代码，也可以请助手修改文件。" : "可以提问、修改代码，也可以请助手安装 MCP 或 Skill。"}</p>
+          <h1>{t("今天想改点什么？")}</h1>
+          <p>{selectedWorkspace === "demo" ? t("可以提问、读代码，也可以请助手修改文件。") : t("可以提问、修改代码，也可以请助手安装 MCP 或 Skill。")}</p>
           {selectedWorkspace === "demo" ? <div className="starter-grid">
             {starterPrompts.map(({ icon: Icon, title, text }) => <button key={title}
-              onClick={() => { setInput(text); textarea.current?.focus(); }}>
-              <Icon size={18} /><span>{title}</span>
+              onClick={() => { setInput(t(text)); textarea.current?.focus(); }}>
+              <Icon size={18} /><span>{t(title)}</span>
             </button>)}
           </div> : null}
         </section>}
       </div>
 
       <div className="composer-area">
-        {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{error}
-          <button className="icon-button" aria-label="关闭错误提示" onClick={() => setError("")}><X size={15} /></button>
+        {error ? <div className="notice error-notice" role="alert"><CircleAlert size={16} />{t(error)}
+          <button className="icon-button" aria-label={t("关闭错误提示")} onClick={() => setError("")}><X size={15} /></button>
         </div> : null}
         <form className="composer" onSubmit={(event) => void send(event)}>
-          <textarea ref={textarea} rows={2} maxLength={12000} aria-label="输入消息"
-            placeholder={id ? "继续对话…" : "问一个问题，或说说你想改哪里…"}
+          <textarea ref={textarea} rows={2} maxLength={12000} aria-label={t("输入消息")}
+            placeholder={id ? t("继续对话…") : t("问一个问题，或说说你想改哪里…")}
             value={input} onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -899,41 +920,41 @@ export function Workbench() {
           <div className="composer-toolbar">
             <div className="source-picker">
               <button type="button" className="source-button" onClick={() => setSourceOpen(!sourceOpen)} disabled={Boolean(active || project)}
-                aria-expanded={sourceOpen} title={project?.folderPath || (active ? "新建对话可切换工作区" : "选择工作区")}>
+                aria-expanded={sourceOpen} title={project?.folderPath || (active ? t("新建对话可切换工作区") : t("选择工作区"))}>
                 {project?.kind === "folder" ? <FolderOpen size={15} /> : <GitBranch size={15} />}
                 <span>{workspaceLabel}</span>{active || project ? null : <ChevronDown size={13} />}
               </button>
               {sourceOpen ? <div className="source-menu">
-                <button type="button" onClick={() => { setWorkspace("demo"); setSourceOpen(false); }}>示例仓库{workspace === "demo" ? <Check size={15} /> : null}</button>
+                <button type="button" onClick={() => { setWorkspace("demo"); setSourceOpen(false); }}>{t("示例仓库")}{workspace === "demo" ? <Check size={15} /> : null}</button>
                 <button type="button" onClick={() => {
                   setSourceOpen(false);
                   if (settings.model) setWorkspace("repository");
                   else setConfigOpen(true);
-                }}>{settings.model ? "通用对话" : "配置模型"}{workspace === "repository" ? <Check size={15} /> : null}</button>
+                }}>{settings.model ? t("通用对话") : t("配置模型")}{workspace === "repository" ? <Check size={15} /> : null}</button>
               </div> : null}
             </div>
             <div className="composer-actions">
-              <span className="key-hint">回车发送</span>
-              {status === "running" ? <button type="button" className="send-button" onClick={stop} title="停止运行" aria-label="停止运行"><Square size={16} fill="currentColor" /></button> :
-                <button type="submit" className="send-button" disabled={!input.trim() || busy || Boolean(decidingInstall)} title="发送消息" aria-label="发送消息">
+              <span className="key-hint">{t("回车发送")}</span>
+              {status === "running" ? <button type="button" className="send-button" onClick={stop} title={t("停止运行")} aria-label={t("停止运行")}><Square size={16} fill="currentColor" /></button> :
+                <button type="submit" className="send-button" disabled={!input.trim() || busy || Boolean(decidingInstall)} title={t("发送消息")} aria-label={t("发送消息")}>
                   {busy ? <LoaderCircle size={19} className="spin" /> : <ArrowUp size={22} />}
                 </button>}
             </div>
           </div>
         </form>
-        <div className="composer-caption">{selectedWorkspace === "demo" ? "示例使用内置回复和可运行的测试仓库" :
-          [settings.model, repository ? "独立工作目录" : "当前会话没有关联文件夹", "/skill 查看 Skills"].filter(Boolean).join(" · ")}</div>
+        <div className="composer-caption">{selectedWorkspace === "demo" ? t("示例使用内置回复和可运行的测试仓库") :
+          [settings.model, repository ? t("独立工作目录") : t("当前会话没有关联文件夹"), t("/skill 查看 Skills")].filter(Boolean).join(" · ")}</div>
       </div>
     </main>
 
-    <aside className={"inspector" + (inspectorOpen ? " is-open" : "")} aria-label="代码审查">
-      <header className="inspector-header"><GitCompareArrows size={19} /><h2>代码审查</h2>
-        <button className="icon-button mobile-only" aria-label="关闭代码审查" onClick={() => setInspectorOpen(false)}><X size={19} /></button>
+    <aside className={"inspector" + (inspectorOpen ? " is-open" : "")} aria-label={t("代码审查")}>
+      <header className="inspector-header"><GitCompareArrows size={19} /><h2>{t("代码审查")}</h2>
+        <button className="icon-button mobile-only" aria-label={t("关闭代码审查")} onClick={() => setInspectorOpen(false)}><X size={19} /></button>
       </header>
       <div className="inspector-content"><DiffView key={id} patch={diff?.type === "diff" ? diff.patch : ""}
         files={diff?.type === "diff" ? diff.files : []} /></div>
       <div className="inspector-footer">{project?.kind === "folder" ? <FolderOpen size={17} /> : <FolderGit2 size={17} />}<div><strong>{workspaceLabel}</strong>
-        <span>{selectedWorkspace === "demo" ? "列表去重示例" : repository ? "修改保存到独立工作目录" : settings.model}</span></div>
+        <span>{selectedWorkspace === "demo" ? t("列表去重示例") : repository ? t("修改保存到独立工作目录") : settings.model}</span></div>
         <Activity size={16} className={status === "running" ? "active-signal" : "muted"} />
       </div>
     </aside>

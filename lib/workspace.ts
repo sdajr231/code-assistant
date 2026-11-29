@@ -54,7 +54,7 @@ let demoPreparation: Promise<void> | undefined;
 
 async function prepareDemo() {
   await mkdir(demoRoot, { recursive: true });
-  if ((await git(demoRoot, ["rev-parse", "--verify", "HEAD"], true)).exitCode === 0) return;
+  if (await isGitRepository(await realpath(demoRoot))) return;
   await git(demoRoot, ["init"]);
   await mkdir(path.join(demoRoot, "src"), { recursive: true });
   await mkdir(path.join(demoRoot, "tests"), { recursive: true });

@@ -2,6 +2,8 @@
 
 Code Assistant is a coding agent that you run locally and use in your browser. Like Codex, it can answer questions, explore a repository, create or edit files, and show you what changed and which tests it ran. It supports streaming responses and LangSmith tracing. The agent validates function calls with Zod and uses tool results to decide what to do next in a ReAct-style loop.
 
+The interface supports **Simplified Chinese and English**. Switch languages under **Settings → General → Interface language**.
+
 ## Getting started
 
 You need **Node.js 22.18 or later** and **Git**.

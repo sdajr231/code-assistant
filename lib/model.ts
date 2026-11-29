@@ -132,7 +132,7 @@ type CallTool = (tool: ToolName, input: unknown) => Promise<boolean>;
 export async function runDemo(prompt: string, call: CallTool) {
   const wantsFix = /修复|修一下|帮我改|改掉|修改|fix|patch/i.test(prompt);
   const wantsFile = /新建|添加|创建|写一个|create/i.test(prompt);
-  const wantsRepo = /仓库|代码|测试|去重|空字符串|list utils|repository/i.test(prompt);
+  const wantsRepo = /仓库|代码|测试|去重|空字符串|list utils|repository|\b(?:repo|code|tests?|deduplication)\b/i.test(prompt);
   if (wantsFix) {
     await call("search_files", { query: "uniqueEntries" });
     await call("read_file", { path: demoFix.path });
