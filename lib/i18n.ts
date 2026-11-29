@@ -295,8 +295,6 @@ const english: Record<string, string> = {
   "· 上传结果未知": "· Upload status unknown",
   "正在处理任务": "Working on the task",
   "今天想改点什么？": "What would you like to work on?",
-  "可以提问、读代码，也可以请助手修改文件。": "Ask a question, explore the code, or request a change.",
-  "可以提问、修改代码，也可以请助手安装 MCP 或 Skill。": "Ask a question, request a code change, or install an MCP server or Skill.",
   "关闭错误提示": "Dismiss error",
   "输入消息": "Enter a message",
   "继续对话…": "Continue the conversation…",

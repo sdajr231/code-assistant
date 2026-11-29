@@ -111,7 +111,6 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
   border-radius: 19px; box-shadow: 0 5px 18px #4556ba0e;
 }
 .welcome h1 { font-size: clamp(26px, 3vw, 39px); letter-spacing: -.055em; font-weight: 720; line-height: 1.25; }
-.welcome p { margin: 13px 0 0; font-size: 14px; line-height: 1.65; color: var(--muted); }
 .welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; margin-top: 18px; }
 .demo-link { padding: 4px 8px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
 .demo-link:hover { color: var(--accent); text-decoration: underline; }
@@ -435,7 +434,6 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
   .context-meter { position: static; }
   .context-details { max-width: 100%; }
   .welcome { padding: 22px 15px 14px; }
-  .welcome p { font-size: 13px; }
   .conversation { padding: 17px 12px; gap: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {

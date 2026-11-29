@@ -943,7 +943,6 @@ export function Workbench() {
         </div> : <section className="welcome">
           <span className="welcome-icon"><Code2 size={29} strokeWidth={1.8} /></span>
           <h1>{t("今天想改点什么？")}</h1>
-          <p>{selectedWorkspace === "demo" ? t("可以提问、读代码，也可以请助手修改文件。") : t("可以提问、修改代码，也可以请助手安装 MCP 或 Skill。")}</p>
           {settings && !model && selectedWorkspace === "repository" ? <div className="welcome-actions">
             <button type="button" className="source-button" onClick={() => setConfigOpen(true)}>{t("配置模型")}</button>
             {!project && !active ? <button type="button" className="demo-link" onClick={() => {
