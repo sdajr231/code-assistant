@@ -1,15 +1,8 @@
 # Code Assistant
 
-**Code Assistant is a browser-based coding agent for local projects.** Start it on your computer and open a tab in your usual browser. Ask for a change, follow the agent's tool calls, and review the test results and Git diff on the same page.
+Code Assistant is a browser-based coding agent for local projects. Open a repository or folder, describe what you want to change, and review the tool calls, test results, and Git diff alongside the chat. The app edits files and runs tests on your computer.
 
-If you usually work with Codex or Claude Code through a desktop app or terminal, Code Assistant puts that local coding workflow in a browser tab. A service on your computer handles file access, Git operations, and tests. [Codex quickstart](https://learn.chatgpt.com/docs/quickstart) · [Claude Code desktop docs](https://code.claude.com/docs/en/desktop)
-
-## Why use Code Assistant?
-
-- **Try a full run before setting up a model.** The built-in demo runs a failing test, applies a fix, and runs the test again. You can inspect the actual test output and diff.
-- **Review a patch in the same tab.** Each Git conversation gets a separate worktree. Check the diff and test results next to the chat, then copy the patch to use in your own branch.
-- **Pick up where you left off.** Reopen a saved conversation to get back to its tool history and worktree. If the connection drops during a run, the page can recover missed events after reconnecting.
-- **Install extensions from chat.** Give the agent an MCP server or Skill source, then confirm the installation in chat. You can use the extension in your next message once installation succeeds.
+Each Git conversation has its own worktree. You can reopen the conversation to keep working on the same patch, or copy the diff from the review panel. You can also install MCP servers and Skills from chat.
 
 ## Quick start
 
@@ -22,7 +15,7 @@ npm run dev
 
 Open the URL shown in the terminal, usually [http://127.0.0.1:3000](http://127.0.0.1:3000). On Windows, you can also double-click [start-local.cmd](start-local.cmd). The interface is in Simplified Chinese.
 
-To try the demo, select the example repository and send the suggested bug-fix request. The demo follows a script that reproduces the failing test, applies a fix, and runs the test again. The Git commands and tests run locally, and you can review the results and diff before setting up a model.
+**Try the demo first.** Open the example repository and send the suggested fix. The demo runs a failing test, applies a scripted fix, and reruns the test. You can inspect the test output and diff before setting up a model.
 
 ## Connect a model and a project
 
