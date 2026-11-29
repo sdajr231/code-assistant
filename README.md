@@ -1,133 +1,66 @@
-# 代码助手
+# Code Assistant
 
-一个在本机浏览器里运行的中文代码助手。用同一个对话框提问、读仓库、创建或修改文件，并查看实际执行过的测试和代码改动。支持流式回复、Function Calling、Zod 工具参数校验，以及按工具结果继续执行的 ReAct 式循环。
+Code Assistant is a local web-based coding agent built with Next.js, React, TypeScript, and LangChain. Give it a Git repository or a project folder and describe a task. It can inspect the code, apply a change in a separate workspace, run the project's configured tests, and show the resulting diff in the browser.
 
-## 启动
+## Quick start
 
-需要 Node.js 22.18 或更新版本，以及 Git。
-
-Windows 下可以双击 [start-local.cmd](start-local.cmd)。它会在依赖缺失时安装依赖，并在终端启动 Next.js。保留终端窗口，在自己的浏览器里打开终端实际打印的 `Local` 地址。
-
-也可以在项目目录下手动启动。
+Requires **Node.js 22.18 or later** and **Git**.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-默认地址是 [http://127.0.0.1:3000](http://127.0.0.1:3000)。如果端口被占用，请使用终端显示的地址。首屏默认可以试用示例仓库。点「修复一个问题」并发送，助手会读取去重函数、运行失败的测试、修复空字符串被丢弃的问题，再次运行测试。展开对话中的工具记录可看测试输出，代码审查栏显示实际改动。示例使用内置回复和工具脚本，Git 改动和测试运行都发生在本机。
+Open the URL printed in the terminal, usually [http://127.0.0.1:3000](http://127.0.0.1:3000). On Windows, you can also launch [start-local.cmd](start-local.cmd). The interface uses Simplified Chinese.
 
-## 项目与历史对话
+To try the built-in demo, choose the example repository and send the suggested fix. The demo uses a scripted response to reproduce a failing test, apply a fix, and run the test again. It runs the Git and test commands locally, so you can inspect both test results and the diff without configuring a model.
 
-点击左侧「新建项目」，粘贴本机代码文件夹的完整路径。项目名称可以留空，默认采用文件夹名称。需要让助手执行测试时，可以为项目填写测试命令，例如 `["node","--test"]`。在项目右侧点「＋」开启新对话，历史对话会归到项目下。已有独立对话仍可在「历史对话」中打开。
+## Connect a model and a project
 
-有提交的 Git 仓库使用独立 worktree。其他文件夹在第一次发送消息时复制到独立的工作目录，代码改动与测试也在该目录中执行。复制会跳过符号链接、环境密钥文件和常见依赖缓存。需要依赖时，可以在独立目录中按项目说明安装。
+1. Open **Settings → Model Service**. Enter a model ID, the base URL of an OpenAI Chat Completions-compatible API, and an API key if the provider requires one. Use a model that supports tool calling for repository tasks.
+2. Select **New Project** in the sidebar and enter the absolute path to your project. To enable tests, enter a command as a JSON array, such as `["node", "--test"]`.
+3. Start a conversation from that project. Ask the agent to inspect or change the code, then expand the tool records and review the diff.
 
-每条对话右侧有删除按钮。确认后，记录会移到本机 `.agent-data/deleted-sessions/<会话 ID>`，代码改动仍可在 `.agent-data/worktrees/<会话 ID>` 查看。
+Git sessions start from the repository's `HEAD` and reuse a detached worktree for subsequent turns. For regular folders, the app creates a local snapshot and skips symbolic links, environment secret files, and common dependency caches. Install any required dependencies in the session workspace before asking the agent to run tests.
 
-## 连接自己的模型
+The review panel can copy the diff. Conversation events are stored as JSONL under `.agent-data/sessions/`. The worktree is available under `.agent-data/worktrees/<session-id>/` for further editing. Streaming reconnects can replay missing events using the last received event ID.
 
-打开网页左下角的「设置」，在「模型服务」填写配置后点击「保存设置」。模型设置从下一条消息生效，无需重启。
+## MCP and Skills
 
-| 设置项 | 用途 |
+Use either a general or a project conversation to ask the agent to install an extension. For example:
+
+- Install the MCP service at `https://example.com/mcp`.
+- Install the MCP server from the npm package `@modelcontextprotocol/server-filesystem` for the directory I specify.
+- Install the Skill from this public GitHub folder containing `SKILL.md`.
+
+The agent prepares an installation card with the source and, for MCP, the requested tools. Confirm the card to install. MCP services are checked before they are saved. A GitHub Skill folder is downloaded with its supporting files. A direct raw `SKILL.md` link installs that file alone. The extension is available on the next turn after a successful install.
+
+You can also add servers manually under **Settings → MCP & Skills**. The app supports local stdio and remote Streamable HTTP. Use **Check Connection** to discover tools, then select the tools to expose to the model. For a service that requires a bearer token, set it in the local environment and provide the variable name in Settings.
+
+Send `/skill` to list available Skills, or `/skill review-diff Please review these changes` to select one by name. Personal Skills are stored in `.agent-data/skills/` by default. Project Skills can live under `.agents/skills/` or `.claude/skills/`. Each Skill lives in its own directory with a `SKILL.md` file containing a name, description, and instructions. The model sees the metadata first and loads the instructions and supporting text as needed.
+
+## Repository RAG and tracing
+
+**Repository RAG.** Under **Settings → PostgreSQL & Repository Search**, configure a PostgreSQL connection and an OpenAI-compatible embeddings API. Select a Git project and build its index. The index is tied to a commit. Retrieved snippets include repository paths and line numbers. Embeddings are stored in PostgreSQL as `real[]`, and cosine similarity is calculated in the app. The index supports up to 350 candidate files and 700 chunks, with up to five retrieved snippets added per turn.
+
+**LangSmith tracing.** Register an Agent ID in LangSmith, then configure the same ID, region, environment, and API key under **Settings → LangSmith**. Tracing records model and tool names, timings, outcomes, retrieval counts, and provider-reported token usage. Message bodies, code, diffs, and test output are kept in the local conversation log.
+
+## Architecture
+
+| Layer | Implementation |
 | --- | --- |
-| API 地址 | 兼容 OpenAI Chat Completions 的基础地址，例如 `https://api.deepseek.com/v1`。 |
-| 模型名称 | 服务提供的模型 ID。仓库任务使用模型的工具调用能力。 |
-| API 密钥 | 免认证的服务可留空。已经保存的密钥会继续使用，填写新值可更换，也可勾选清除。 |
+| Web workbench | Next.js App Router and React provide the chat, tool timeline, and diff review. Markdown replies support GitHub-flavored tables. [Workbench](app/workbench.tsx) |
+| Agent runtime | LangChain connects to the model. A custom loop validates tool calls, executes them, and returns the results to the model. It pauses on repetitive calls or when the turn approaches its time budget. [Runtime](lib/sessions.ts) |
+| Workspace tools | Git worktrees or local snapshots hold task changes. Built-in tools search and edit files, generate diffs, and run the user-configured test command. [Workspace tools](lib/workspace.ts) |
+| Extensions | The official TypeScript MCP client discovers and calls enabled tools. Skills supply instructions and supporting material on demand. [MCP](lib/mcp.ts) · [Skills](lib/skills.ts) |
+| Local state | JSONL stores conversation events. SSE streams them back to the browser and supports replay after a reconnect. [API routes](app/api/agent/) |
 
-新对话默认使用已配置的模型。切换到「示例仓库」可以继续试用示例。每个有仓库的会话从对应仓库的 `HEAD` 创建独立 Git worktree，对话内的后续任务会复用它。需要第三方依赖的项目，可以在相应 worktree 中按该仓库的说明安装依赖。测试以启动服务的本机用户权限运行，请配置你信任的仓库和测试程序。模型服务会收到你发送的对话和模型主动读取的仓库片段。
+The server listens on loopback by default. Test commands and stdio MCP servers run with the local service user's permissions. A worktree separates repository changes. Process permissions depend on the environment running the app. The configured model can receive conversation content, selected repository snippets, and tool results, so connect services and repositories you trust. Locally saved API keys and database connection strings are stored in plaintext in `.agent-data/settings.json`. Set `AGENT_DATA_DIR` to use another data directory.
 
-设置保存到本机的 `.agent-data/settings.json`。密钥和数据库连接串未加密保存在该文件中，网页只显示它们是否已保存。此前用环境变量填过的配置会作为初始值，首次在网页保存后以网页设置为准。
-
-代码审查栏可复制 diff。要手动阅读或继续编辑文件，可以打开 `.agent-data/worktrees/<会话 ID>`，会话 ID 可在 `.agent-data/sessions/` 下找到。会话事件以 JSONL 保存到本机，页面重连后按事件序号补齐。
-
-助手可以先搜索文件名和内容，再一次读取最多 8 个文件的指定行。接近单轮运行时限、连续重复同组工具操作，或模型返回了无法执行的文本工具标记时，对话会显示「待继续」并保留工具记录和改动。随后在同一对话里发送「继续」，模型可参考上一轮近期的工具结果。
-
-## 让 Agent 帮你安装扩展
-
-在通用对话或项目对话中发消息，例如「帮我安装这个 MCP 服务 `https://example.com/mcp`」「帮我用 npm 安装 `包名` 对应的 MCP 服务」「帮我安装这个 GitHub Skill 文件夹：链接」。来源明确后，Agent 会给出安装卡片。确认后由 Agent 连接服务或下载文件，并在原对话显示安装结果。安装成功后发下一条消息即可使用。
-
-- MCP 可用 Streamable HTTP 地址或公开的 npm MCP 包。卡片会显示地址或启动命令，以及要开启的工具。服务需要令牌时，将令牌放进本机启动环境或 `.env.local`，在对话里只告诉 Agent 变量名称。MCP 检查通过后才写入设置。
-- Skill 可用公开 GitHub 仓库、包含 `SKILL.md` 的具体文件夹、GitHub 上的 `SKILL.md` 文件链接，或直接指向 raw `SKILL.md` 的链接。文件夹链接会保存关联资料；raw 链接只保存这个文件。下载内容保存为个人 Skill，现有同名 Skill 会保留。
-- 取消卡片会结束本次请求。项目仍支持手动配置和导入。示例仓库沿用固定演示流程。
-
-## 连接 MCP 工具
-
-打开「设置 → MCP 与 Skills → 添加服务」。有服务网址就选「已有服务网址」，服务提供启动命令就选「在本机用命令启动」。点「检查连接」，勾选要交给 Agent 使用的工具，再点「保存设置」。下面是两种服务的字段示例。
-
-```json
-[
-  {
-    "id": "files",
-    "transport": "stdio",
-    "command": "npx",
-    "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:/projects/example"],
-    "tools": ["list_directory", "read_text_file"]
-  },
-  {
-    "id": "internal",
-    "transport": "http",
-    "url": "https://mcp.example.com/mcp",
-    "tokenEnv": "INTERNAL_MCP_TOKEN",
-    "tools": []
-  }
-]
-```
-
-- 本机示例的启动命令是 `npx`。用「添加命令参数」依次填 `-y`、`@modelcontextprotocol/server-filesystem` 和仓库路径。首次用 `npx` 启动时，可先安装对应服务，避免包下载超过连接时限。
-- 远程服务使用 Streamable HTTP。需要固定 Bearer 令牌时，把令牌放入启动环境或 `.env.local`，在「连接认证与环境变量」填写令牌所在的变量名。本机服务也可以指定传给子进程的额外环境变量名。修改环境变量后重启服务。
-- 通用对话和项目对话都能使用已启用的工具。服务发现和工具调用有超时，连接失败会显示在工具记录里，其他服务和本地工具可继续使用。每轮最多向模型开放 24 个 MCP 工具，复杂 Schema 也会占用工具定义预算。
-- 只接入信任的服务。`stdio` 子进程使用本机服务用户权限，MCP 服务的访问范围由该服务配置决定。模型可能把与任务相关的参数发给 MCP 服务，工具结果会进入模型上下文和本地会话记录。
-
-## 使用 Skills
-
-手头只有一个 `SKILL.md` 文件时，打开「设置 → MCP 与 Skills」，点击「导入 SKILL.md」。导入会立即保存为个人 Skill。同名时会提示更改名称。如果 Skill 带有参考资料或脚本，把整个 Skill 文件夹放到设置显示的个人目录里，默认是 `.agent-data/skills/`。
-
-项目 Skills 放在 `.agents/skills/<名称>/SKILL.md` 或 `.claude/skills/<名称>/SKILL.md`。Git 项目从当前会话的 worktree 读取，若刚在原仓库添加文件，请提交后新建项目对话。可在设置里关闭项目 Skills。
-
-例如创建 `review-diff/SKILL.md`。文件夹名称要与 `name` 一致。
-
-```markdown
----
-name: review-diff
-description: Review repository changes and report findings without editing files.
----
-
-先了解用户要求，再检查相关代码和测试。
-按影响列出发现，指出文件和行号，并区分已验证问题与待确认项。
-```
-
-在模型对话发送 `/skill` 可以查看目录，发送 `/skill review-diff 请审查当前改动` 可以指定使用。直接描述任务时，模型也可按简介选择适用的 Skill。正文按需加载，`references/` 等子目录中的 UTF-8 资料可分段读取。Skill 不会自动运行脚本或增加工具权限。同名时优先使用个人 Skill。内置示例沿用固定演示流程。
-
-## 仓库语义检索（选用）
-
-1. 准备一个 PostgreSQL 数据库，连接用户需要在其默认 schema 中创建和读写索引表的权限。
-2. 打开「设置 → PostgreSQL 与仓库检索」。填写连接串、兼容 OpenAI Embeddings 的 API 基础地址和向量模型名称。按服务要求填写向量 API 密钥。
-3. 点击「保存设置」，选择已关联 Git 仓库的索引项目，再点击「建立或更新索引」。页面会显示已索引的 Git 提交、文件数和片段数。
-4. 在仓库会话里提问。助手会展示召回片段的文件和行号，并可继续读取当前工作目录。仓库提交变更后，可以为新提交重新建立索引。
-
-LangChain 连接对话模型和向量模型。索引以 PostgreSQL 的 `real[]` 保存向量，应用端计算余弦相似度，每次最多附上 5 个片段。索引读取 Git 已提交的常见文本类型，每次最多 350 个候选文件和 700 个片段，适合本机小型仓库。仓库片段会发送给配置的向量服务，同时保存在数据库里。仓库工具可在数据库未配置或索引暂时不可用时继续使用。
-
-## LangSmith 运行追踪
-
-先在 LangSmith 的 **Tracing** 页面点 **Connect an agent**，登记本机助手。Agent ID 可填 `local-coding-agent`。在网站「设置 → LangSmith」填写同一个 Agent ID，环境选 **Local**，再填写对应地区和 API 密钥，启用并保存。使用组织级密钥时，填写对应的工作区 ID。发送一条新消息后，对话会显示 LangSmith 的上传结果。服务接收后，可以在控制台打开该 Agent 的对应环境查看运行和子步骤。
-
-追踪只发送运行标识、模型名、工具名、耗时、状态、检索命中数和模型供应商提供的 Token 用量。消息、工具参数、测试输出、代码和 diff 的正文由本机记录保存。上传失败时，对话会显示检查项，终端会记录追踪 ID。
-
-## 开发与构建
+## Build
 
 ```sh
 npm run typecheck
 npm run build
 npm start
 ```
-
-- `app/workbench.tsx` 是 React 对话、工具记录和代码审查面板。
-- `app/api/agent/[[...parts]]/route.ts` 提供会话接口和实时事件。
-- `lib/model.ts` 连接兼容的模型服务，并提供内置演示。
-- `lib/mcp.ts` 发现并执行已启用的 MCP 工具。
-- `lib/skills.ts` 发现 `SKILL.md`，按需加载正文和关联资料。
-- `lib/rag.ts` 调用向量服务、把仓库索引存入 PostgreSQL，并按相似度检索代码与文档。
-- `lib/settings.ts` 校验和保存本机设置，向网页提供去掉密钥的配置。
-- `lib/workspace.ts` 管理 Git 工作目录、文件和测试工具。
-- `lib/sessions.ts` 保存会话、调用模型并记录工具结果。
