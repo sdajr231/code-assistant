@@ -1,0 +1,144 @@
+# Code Assistant
+
+Code Assistant is a coding agent that you run locally and use in your browser. Like Codex, it can answer questions, explore a repository, create or edit files, and show you what changed and which tests it ran. It supports streaming responses and LangSmith tracing. The agent validates function calls with Zod and uses tool results to decide what to do next in a ReAct-style loop.
+
+## Getting started
+
+You need **Node.js 22.18 or later** and **Git**.
+
+On Windows, double-click [start-local.cmd](start-local.cmd). It installs any missing dependencies and starts Next.js in a terminal. Leave that terminal open and visit the **Local** address it shows in your browser.
+
+You can also start the app from the project directory.
+
+```sh
+npm ci
+npm run dev
+```
+
+The default address is [http://127.0.0.1:3000](http://127.0.0.1:3000). If that port is in use, open the address printed in the terminal.
+
+You can try the example repository from the home screen. Select **Fix a bug** and send the suggested request. The assistant reads the deduplication function, runs the failing test, fixes the bug that drops empty strings, and runs the test again. Expand the tool calls to see the test output, then open the review panel to see the changes. The demo follows a script, and the Git operations and tests run on your computer.
+
+## Projects and conversation history
+
+Click **New Project** in the sidebar and paste the full path to a local folder. If you leave the project name blank, the app uses the folder name. To let the assistant run tests, add a test command such as `["node","--test"]`. Click the **+** next to a project to start a conversation. Its chats appear under the project, and you can find standalone chats under **History**.
+
+For a Git repository with at least one commit, the assistant works in a separate checkout called a Git worktree. For other folders, it makes a separate copy when you send the first message. The assistant edits files and runs tests in that workspace. The copy skips symbolic links, environment files that may contain secrets, and common dependency caches. If you need to install dependencies, follow the project's setup instructions in the session workspace.
+
+Click the delete button next to a conversation and confirm to move its records to `.agent-data/deleted-sessions/<session-id>`. You can still find the code changes under `.agent-data/worktrees/<session-id>`.
+
+## Connect your own model
+
+Open **Settings** in the lower-left corner, fill in the **Model Service** settings, and click **Save Settings**. The new settings apply to your next message.
+
+| Setting | What to enter |
+| --- | --- |
+| API URL | The base URL of an OpenAI Chat Completions-compatible service, such as `https://api.deepseek.com/v1`. |
+| Model | The model ID from your provider. Repository tasks require a model that supports tool calling. |
+| API key | Leave it blank if your provider needs no authentication. To keep a saved key, leave the field empty. Enter a new key to replace it, or use the clear option to remove it. |
+
+New conversations use the configured model by default. Switch to the **Example Repository** whenever you want to run the demo. A new Git conversation starts from the repository's `HEAD` and keeps its own checkout for later messages. If the project needs third-party dependencies, install them in that checkout. Tests run under the account that starts the app. Use test commands and repositories you trust. Your model provider receives your messages and the repository excerpts the assistant reads for the task.
+
+Settings are saved locally in `.agent-data/settings.json`. API keys and database connection strings are stored in plaintext in that file. The settings page shows whether credentials have been saved. Environment variables provide the initial settings, and settings saved in the browser take precedence after the first save.
+
+Copy the diff from the review panel, or open `.agent-data/worktrees/<session-id>` to inspect or edit the files yourself. You can find session IDs under `.agent-data/sessions/`. The app saves conversation events as JSONL. If the page reconnects, it uses event IDs to catch up on what it missed.
+
+The assistant can search filenames and contents, then read specific lines from up to eight files in one call. A turn may pause when it nears its time limit, when tool calls repeat, or when the model returns a tool marker the app can't execute. The app keeps the tool records and edits. Send `continue` in the same conversation to pick up with the recent tool results.
+
+## Let the agent install extensions
+
+In a general or project conversation, ask the agent to install an MCP server or a Skill. Here are a few examples.
+
+- Install the MCP server at `https://example.com/mcp`.
+- Install the MCP server from the npm package `package-name`.
+- Install the Skill from this GitHub folder.
+
+Once the agent knows the source, it shows an installation card. Confirm the install and the agent connects to the service or downloads the files. The result appears in the same chat, and you can use the extension in your next message.
+
+- **MCP.** Use a Streamable HTTP URL or a public npm package. The card shows the URL or launch command and the tools the agent will enable. If the service requires a token, put it in the local environment or `.env.local` and give the agent the environment variable name. The app checks the connection before saving the server.
+- **Skills.** Use a public GitHub repository, a specific folder containing `SKILL.md`, a GitHub link to that file, or a raw `SKILL.md` URL. Folder links include supporting files. A raw link installs just the file. Skills go into your personal collection. If that name is already in use, the app keeps the existing Skill.
+- Click **Cancel** on the card to stop the request. You can also configure MCP servers and import Skills manually. The example repository uses its built-in demo script.
+
+## Connect MCP tools manually
+
+Open **Settings → MCP & Skills → Add Server**. Choose **Existing Server URL** if you have a URL, or **Start with a Local Command** if the service provides a launch command. Click **Check Connection**, select the tools the agent can use, and save your settings. Here are two example configurations.
+
+```json
+[
+  {
+    "id": "files",
+    "transport": "stdio",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:/projects/example"],
+    "tools": ["list_directory", "read_text_file"]
+  },
+  {
+    "id": "internal",
+    "transport": "http",
+    "url": "https://mcp.example.com/mcp",
+    "tokenEnv": "INTERNAL_MCP_TOKEN",
+    "tools": []
+  }
+]
+```
+
+- In the local example, the command is `npx`. Add `-y`, `@modelcontextprotocol/server-filesystem`, and the repository path as separate arguments. You can install the package ahead of time if a first-time download might exceed the connection timeout.
+- Remote servers use Streamable HTTP. If a server requires a static bearer token, set it in the local environment or `.env.local`, then enter the variable name under **Authentication and Environment Variables**. You can also pass selected environment variables to a local server. Restart the app after changing them.
+- Enabled tools are available in general and project conversations. Discovery and tool calls have timeouts. If a connection fails, the tool log shows the error, and the agent can still use its other servers and local tools. The app exposes up to 24 MCP tools per turn. Large schemas also count toward the tool definition budget.
+- Connect to servers you trust. A stdio server runs under the account that starts the app, and the server's own settings determine what it can access. The model can send task-related arguments to an MCP server. Tool results go into the model's context and the local conversation log.
+
+## Use Skills
+
+If you have just a `SKILL.md` file, open **Settings → MCP & Skills** and click **Import SKILL.md**. The app saves it as a personal Skill. If one with the same name already exists, the app asks you to change the name. If the Skill comes with references or scripts, copy the entire Skill folder to the personal directory shown in Settings. The default is `.agent-data/skills/`.
+
+Put project Skills in `.agents/skills/<name>/SKILL.md` or `.claude/skills/<name>/SKILL.md`. For Git projects, the app reads Skills from the current conversation's checkout. If you just added a Skill to the original repository, commit it and start a new conversation for that project. You can turn off project Skills in Settings.
+
+For example, create `review-diff/SKILL.md`. The folder name should match the `name` field.
+
+```markdown
+---
+name: review-diff
+description: Review repository changes and report findings without editing files.
+---
+
+Read the user's request, then check the relevant code and tests.
+List the findings by impact and include file paths and line numbers.
+Distinguish confirmed issues from anything that still needs checking.
+```
+
+In a model-backed conversation, send `/skill` to see the available Skills or `/skill review-diff Please review these changes` to pick one. You can also describe the task and let the model choose a Skill from its description. The app loads instructions as needed. The agent can read UTF-8 files in directories such as `references/` in sections. A Skill cannot run scripts automatically or grant the agent new permissions. A personal Skill takes precedence over a project Skill with the same name. The built-in demo follows its preset script.
+
+## Repository search with RAG
+
+1. Set up a PostgreSQL database. The database account needs permission to create, read, and write the index tables in its default schema.
+2. Open **Settings → PostgreSQL & Repository Search**. Enter the connection string, the base URL of an OpenAI Embeddings-compatible service, and the embedding model ID. Add the provider's API key if needed.
+3. Click **Save Settings**, select the linked Git project, and click **Build or Update Index**. The app shows the indexed commit and the number of files and text chunks.
+4. Ask a question in a conversation for that repository. The assistant shows the file paths and line numbers for relevant excerpts and can read more from the current workspace. Rebuild the index when you want it to reflect a newer commit.
+
+LangChain connects the chat and embedding models. The app stores embeddings in PostgreSQL as `real[]` arrays and calculates cosine similarity in the app. It adds up to five excerpts to a model request. The index uses common types of text files committed to Git and considers up to 350 candidate files and 700 chunks, which suits small local repositories. The app sends excerpts to your configured embedding service and stores them in PostgreSQL. The regular repository tools remain available if the database or index is unavailable.
+
+## LangSmith tracing
+
+In LangSmith, open **Tracing** and select **Connect an agent** to register the local assistant. You can use `local-coding-agent` as the Agent ID. In the app, go to **Settings → LangSmith**. Enter the same ID, select **Local** as the environment, and fill in your region and API key. Enable tracing and save. If you use an organization-level key, enter the workspace ID.
+
+Send a new message to see the upload status in the conversation. Once LangSmith receives the trace, you can view the run and its steps in the environment you selected.
+
+Traces include run IDs, model and tool names, timings, status, retrieval counts, and token usage reported by the provider. Message text, tool arguments, test output, code, and diffs stay in the local conversation records. If an upload fails, the conversation shows what to check, and the terminal logs the trace ID.
+
+## Development and build
+
+```sh
+npm run typecheck
+npm run build
+npm start
+```
+
+- `app/workbench.tsx` renders the React chat, tool records, and diff review panel.
+- `app/api/agent/[[...parts]]/route.ts` provides the conversation API and event stream.
+- `lib/model.ts` connects to compatible model services and provides the built-in demo.
+- `lib/mcp.ts` discovers and calls enabled MCP tools.
+- `lib/skills.ts` discovers `SKILL.md` files and loads instructions and references as needed.
+- `lib/rag.ts` calls the embedding service, stores the repository index in PostgreSQL, and retrieves similar code and documentation.
+- `lib/settings.ts` validates and saves local settings. The UI receives settings with credentials removed.
+- `lib/workspace.ts` manages Git workspaces, file operations, and test commands.
+- `lib/sessions.ts` saves conversations, calls the model, and records tool results.
