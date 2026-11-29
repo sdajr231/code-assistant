@@ -13,9 +13,14 @@ export type Project = {
 };
 
 type Content =
-  | { type: "user" | "assistant" | "error"; text: string; messageId?: string }
+  | { type: "user"; text: string; messageId?: string; approvedPlanId?: number }
+  | { type: "assistant" | "error"; text: string; messageId?: string }
   | { type: "assistant-delta"; messageId: string; text: string }
   | { type: "status"; status: RunStatus; text: string; traceId?: string; traceUpload?: TraceUpload }
+  | { type: "execution-phase"; phase: "workspace" | "summary" | "finalize" }
+  | { type: "execution-phase"; phase: "model"; round: number }
+  | { type: "execution-note"; text: string }
+  | { type: "context-usage"; usage: ContextUsage }
   | { type: "tool-start"; callId: string; tool: string; text: string }
   | { type: "tool-end"; callId: string; tool: string; text: string; ok: boolean }
   | { type: "install-request"; requestId: string; installation: ExtensionInstallation }
@@ -40,7 +45,15 @@ export type SessionInfo = {
   status: RunStatus;
 };
 
-export type Settings = { model: string | null };
+export type ContextUsage = {
+  model: string;
+  limitTokens: number | null;
+  inputTokens: number;
+  outputTokens?: number;
+  source: "estimate" | "provider";
+};
+
+export type Settings = { model: string | null; contextLimit: number | null };
 
 export type McpServerConfig = { id: string; tools: string[] } & (
   | { transport: "stdio"; command: string; args?: string[]; env?: string[] }
@@ -73,6 +86,7 @@ export type SettingsFields = {
 };
 
 export type SettingsView = SettingsFields & {
+  contextWindowTokens: number | null;
   hasApiKey: boolean;
   hasDatabaseUrl: boolean;
   hasEmbeddingsApiKey: boolean;

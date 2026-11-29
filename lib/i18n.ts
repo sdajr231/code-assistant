@@ -1,7 +1,12 @@
+import type { RunStatus } from "./types";
+
 export type Language = "zh-CN" | "en";
 
 export const defaultLanguage: Language = "zh-CN";
 export const languageCookie = "code-assistant-language";
+export const runStatusLabels: Record<RunStatus, string> = {
+  idle: "待发送", running: "运行中", done: "已完成", partial: "待继续", failed: "运行失败", cancelled: "已停止",
+};
 
 export function parseLanguage(value: string | undefined): Language {
   return value === "en" ? "en" : defaultLanguage;
@@ -76,6 +81,49 @@ export function translateToolOutput(language: Language, tool: string, text: stri
 }
 
 const english: Record<string, string> = {
+  "上下文": "Context",
+  "上下文使用量": "Context usage",
+  "最近一次模型请求": "Latest model request",
+  "估算": "Estimated",
+  "供应商计数": "Provider count",
+  "发送消息后即可查看用量。": "Send a message to see usage.",
+  "输入": "Input",
+  "输出": "Output",
+  "模型上限": "Model limit",
+  "未知": "Unknown",
+  "超出上限": "Over the limit",
+  "剩余空间": "Remaining",
+  "当前仅统计输入 Token。": "This reading includes input tokens only.",
+  "单位为 Token。下一次请求的用量会随对话和工具结果变化。": "Counts are in tokens. Usage can change on the next request as messages and tool results change.",
+  "设置上下文上限": "Set context limit",
+  "新上限会用于下一次请求。": "The new limit applies to the next request.",
+  "上下文上限（Token，选填）": "Context Limit (tokens, optional)",
+  "填服务商标注的模型上下文长度。已知模型留空会用默认值。": "Enter the context window listed by your provider. Leave it blank to use the default for a recognized model.",
+  "上下文上限须为正整数，也可以留空。": "Enter a positive whole number for the context limit, or leave it blank.",
+  "执行过程": "Execution",
+  "打开执行过程与代码审查": "Open execution and code review",
+  "关闭侧面板": "Close side panel",
+  "还没有执行记录": "No execution history yet",
+  "发送任务后，这里会显示助手的操作和结果。": "Send a task to see the agent's actions and results here.",
+  "对话轮次": "Conversation turn",
+  "最新一轮": "Latest turn",
+  "第 ${round} 轮 · ${request}": "Turn ${round} · ${request}",
+  "已确认的目标": "Approved goal",
+  "本轮请求": "Current request",
+  "失败的工具调用：${count}": "Failed tool calls: ${count}",
+  "停止并调整": "Stop and adjust",
+  "可以补充要求后继续。已生成的改动可在代码审查中查看。": "Send updated instructions to continue. Review existing changes in Code Review.",
+  "执行步骤": "Execution steps",
+  "向模型发出第 ${round} 次请求": "Model request ${round}",
+  "准备工作目录": "Preparing the workspace",
+  "整理当前进度": "Summarizing progress",
+  "收集代码改动": "Collecting code changes",
+  "助手说明": "Agent update",
+  "工具执行成功": "Succeeded",
+  "工具执行失败": "Failed",
+  "未记录工具结果": "No result recorded",
+  "查看工具结果": "View tool result",
+  "查看 ${count} 个已改文件": "View changed files (${count})",
   "理清需求": "Clarify request",
   "先补全需求并讨论方案": "Clarify the request and discuss a plan first",
   "直接发送": "Send directly",

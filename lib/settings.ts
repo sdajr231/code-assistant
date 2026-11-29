@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { resolveContextLimit } from "./context-limit";
 import type { McpServerConfig, Settings, SettingsFields, SettingsView } from "./types";
 
 export const dataRoot = path.resolve(/* turbopackIgnore: true */ process.env.AGENT_DATA_DIR || ".agent-data");
@@ -14,6 +15,7 @@ export type LangSmithSettings = z.infer<typeof langSmithSettings>;
 export type RuntimeSettings = SettingsFields & {
   apiKey: string; databaseUrl: string; embeddingsApiKey: string; langSmith: LangSmithSettings;
   mcpServers: McpServerConfig[]; projectSkillsEnabled: boolean;
+  contextWindowTokens: number | null;
 } & Pick<RepositorySettings, "repositoryPath" | "testCommand">;
 
 export class SettingsInputError extends Error {}
@@ -49,9 +51,12 @@ const mcpServers = z.array(z.discriminatedUnion("transport", [
   }, "MCP 地址须使用 HTTP 或 HTTPS，不能包含凭证、查询参数或片段。远程令牌须通过 HTTPS 发送。"),
 ])).max(6).refine((servers) => new Set(servers.map(({ id }) => id)).size === servers.length, "MCP 服务 ID 不能重复。");
 
+const contextWindowTokens = z.number().int().positive().nullable();
+
 const storedSettings = z.object({
   baseUrl: z.string(),
   model: z.string(),
+  contextWindowTokens: contextWindowTokens.default(null),
   apiKey: z.string(),
   repositoryPath: z.string(),
   testCommand: z.string(),
@@ -67,6 +72,7 @@ const storedSettings = z.object({
 const settingsInput = z.object({
   baseUrl: z.string().trim().max(2000),
   model: z.string().trim().max(200),
+  contextWindowTokens: contextWindowTokens.optional(),
   apiKey: z.string().trim().max(8000).optional(),
   clearApiKey: z.boolean().optional(),
   databaseUrl: z.string().trim().max(4000),
@@ -115,6 +121,7 @@ export async function readSettings(): Promise<RuntimeSettings> {
   return {
     baseUrl: process.env.AGENT_API_BASE_URL || defaultBaseUrl,
     model: process.env.AGENT_MODEL || "",
+    contextWindowTokens: null,
     apiKey: process.env.AGENT_API_KEY || "",
     databaseUrl: "",
     embeddingsBaseUrl: "",
@@ -127,8 +134,8 @@ export async function readSettings(): Promise<RuntimeSettings> {
   };
 }
 
-export function settingsSummary(settings: SettingsFields): Settings {
-  return { model: settings.model || null };
+export function settingsSummary(settings: RuntimeSettings): Settings {
+  return { model: settings.model || null, contextLimit: resolveContextLimit(settings.baseUrl, settings.model, settings.contextWindowTokens) };
 }
 
 function toSettingsView(settings: RuntimeSettings): SettingsView {
@@ -136,6 +143,7 @@ function toSettingsView(settings: RuntimeSettings): SettingsView {
   const { apiKey: tracingKey, ...tracingFields } = langSmith;
   return {
     baseUrl, model, embeddingsBaseUrl, embeddingsModel,
+    contextWindowTokens: settings.contextWindowTokens,
     hasApiKey: Boolean(apiKey), hasDatabaseUrl: Boolean(databaseUrl),
     hasEmbeddingsApiKey: Boolean(embeddingsApiKey), summary: settingsSummary(settings),
     langSmith: { ...tracingFields, hasApiKey: Boolean(tracingKey) },
@@ -231,6 +239,9 @@ export function saveSettings(input: unknown) {
   return queueSettingsWrite(async () => {
     const parsed = settingsInput.safeParse(input);
     if (!parsed.success) {
+      if (parsed.error.issues.some(({ path }) => path[0] === "contextWindowTokens")) {
+        throw new SettingsInputError("上下文上限须为正整数，也可以留空。");
+      }
       const invalidMcp = parsed.error.issues.find(({ path }) => path[0] === "mcpServers");
       if (invalidMcp) throw new SettingsInputError("MCP 配置有误（" + invalidMcp.path.join(".") + "）。" + invalidMcp.message);
       throw new SettingsInputError("设置字段格式有误，请检查输入内容。");
@@ -245,13 +256,16 @@ export function saveSettings(input: unknown) {
       }
     }
     const previous = await readSettings();
+    const baseUrl = url.toString().replace(/\/+$/, "");
+    const sameModel = baseUrl === previous.baseUrl.replace(/\/+$/, "") && fields.model === previous.model;
     protectServiceKey(previous.baseUrl, url.toString(), previous.apiKey, apiKey, clearApiKey, "对话模型 API");
     protectServiceKey(previous.embeddingsBaseUrl, embeddingsUrl, previous.embeddingsApiKey, embeddingsApiKey, clearEmbeddingsApiKey, "向量模型 API");
     const saved = {
       ...fields,
       repositoryPath: previous.repositoryPath,
       testCommand: previous.testCommand,
-      baseUrl: url.toString().replace(/\/+$/, ""),
+      baseUrl,
+      contextWindowTokens: fields.contextWindowTokens === undefined ? (sameModel ? previous.contextWindowTokens : null) : fields.contextWindowTokens,
       apiKey: savedSecret(previous.apiKey, apiKey, clearApiKey),
       databaseUrl: savedSecret(previous.databaseUrl, databaseUrl, clearDatabaseUrl),
       embeddingsBaseUrl: embeddingsUrl,

@@ -228,7 +228,7 @@ export async function POST(request: Request, { params }: Params) {
     if (pending?.id !== parsed.data.planId || pending.review.kind !== "plan") return problem("这份方案已更新或已处理。", 409);
     const language = requestLanguage(request);
     const prompt = translate(language, "请执行我确认的方案。") + "\n\n" + describeTaskReview(pending.review, language);
-    if (!await startTurn(session, prompt, settings, language, "direct")) return problem("这条会话仍在运行。", 409);
+    if (!await startTurn(session, prompt, settings, language, "direct", pending.id)) return problem("这条会话仍在运行。", 409);
     return json({ session: session.info, events: session.events }, 202);
   }
   if (parts.length !== 1) return problem("找不到该接口。", 404);

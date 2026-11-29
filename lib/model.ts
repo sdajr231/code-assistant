@@ -45,7 +45,6 @@ export async function askModel(
   settings: ModelSettings,
   onText: (text: string) => Promise<void>,
   toolChoice: "auto" | "none" = "auto",
-  reportUsage = false,
 ) {
   const { model, baseUrl, apiKey } = settings;
   if (!model) throw new Error("请先在网页设置中填写模型名称和 API 地址。");
@@ -78,7 +77,7 @@ export async function askModel(
       return fetch(input, { ...init, body, headers, redirect: "error" });
     }) as typeof fetch,
   };
-  const streamUsage = reportUsage && (deepSeek || endpoint.hostname === "api.openai.com");
+  const streamUsage = deepSeek || endpoint.hostname === "api.openai.com";
   const options = { model, apiKey: apiKey || "local", configuration, maxRetries: 0, timeout: 90_000, streamUsage };
   const client = deepSeek ? new ChatDeepSeek(options) : new ChatOpenAICompletions(options);
   const runner = tools.length && toolChoice === "auto" ? client.bindTools(tools, { tool_choice: "auto" }) : client;

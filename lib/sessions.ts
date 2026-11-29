@@ -3,6 +3,8 @@ import { appendFile, mkdir, readFile, readdir, rename, writeFile } from "node:fs
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { estimateContextInput } from "./context-estimate";
+import { resolveContextLimit } from "./context-limit";
 import { defaultLanguage, translate, translateToolOutput, type Language } from "./i18n";
 import { installExtension, installationFromTool, installModelTools, isInstallTool } from "./installations";
 import { openMcpTools } from "./mcp";
@@ -201,6 +203,7 @@ const systemPrompt = [
   "For a repository task, use filename or keyword search first, and use read_files to fetch relevant line ranges when the reads are independent.",
   "Reuse evidence already available in the conversation. Repeat a search or read only when the workspace changed or when different evidence is necessary.",
   "Request actions through the structured tool interface. Keep user-visible text free of tool protocol markup.",
+  "When a tool batch benefits from explanation, give one short, public progress note about its immediate purpose. Tie it to the user's goal or a concrete tool result. Skip the note when the action is self-explanatory. Do not provide private reasoning, internal deliberation, or claim an action succeeded before observing its result.",
 ].join(" ");
 
 const reviewInstructions = [
@@ -290,6 +293,7 @@ async function executeTurn(
     const repository = !session.info.projectId && savedRepository?.repositoryPath && settings?.repositoryPath
       && path.relative(savedRepository.repositoryPath, settings.repositoryPath) === ""
       ? { ...savedRepository, testCommand: settings.testCommand } : savedRepository;
+    if (repository?.repositoryPath || session.info.workspace === "demo") await emit(session, { type: "execution-phase", phase: "workspace" });
     workspace = await openWorkspace(session.info.workspace, session.info.id, repository, signal);
     const initialPatch = workspace ? (await getPatch(workspace)).patch : "";
     const skillCommand = taskMode === "review" ? null : /^\/skill(?:\s+(\S+))?(?=\s|$)/.exec(prompt);
@@ -338,6 +342,7 @@ async function executeTurn(
       await emit(session, { type: "tool-start", callId, tool: label, text: typeof detail === "string" ? detail.slice(0, 300) : "" });
       let result: ToolResult;
       try {
+        executionSignal.throwIfAborted();
         const target = workspace;
         const propose = installationTool ? async () => {
           if (proposals >= 4) return { ok: false, text: "本轮最多可以提出 4 项安装。" };
@@ -370,6 +375,7 @@ async function executeTurn(
     } else {
       if (!settings?.model) throw new Error("请先在网页设置中填写模型名称和 API 地址。");
       const modelSettings = settings;
+      const limitTokens = resolveContextLimit(modelSettings.baseUrl, modelSettings.model, modelSettings.contextWindowTokens);
       let references = "";
       const firstEvent = session.events.length;
       const taskPrompt = skillCommand ? prompt.slice(skillCommand[0].length).trim() || t("按指定 Skill 开始。若缺少任务信息，请先询问。") : prompt;
@@ -410,7 +416,11 @@ async function executeTurn(
         const content = stripToolMarkup(event.text).trim();
         return content ? [{ role: "assistant", content: content.slice(0, 6_000) }] : [];
       });
+      let modelRound = 0;
       async function streamAnswer(context: Dialogue[], mode: "auto" | "none", requestSignal: AbortSignal) {
+        requestSignal.throwIfAborted();
+        await emit(session, mode === "auto" ? { type: "execution-phase", phase: "model", round: ++modelRound }
+          : { type: "execution-phase", phase: "summary" });
         const messageId = randomUUID();
         let pending = "";
         let lastFlush = 0;
@@ -422,14 +432,22 @@ async function executeTurn(
         }
         const hostname = URL.parse(modelSettings.baseUrl)?.hostname;
         const provider = hostname === "api.deepseek.com" ? "deepseek" : hostname === "api.openai.com" ? "openai" : "openai-compatible";
-        const usageRequested = Boolean(trace);
         const turnTools = [...(reviewOnly ? readOnlyTools : modelTools), ...(canReview ? taskReviewTools : [])];
+        const inputTokens = estimateContextInput(context, mode === "auto" ? turnTools : []);
+        const contextModel = { model: modelSettings.model, limitTokens };
+        await emit(session, { type: "context-usage", usage: { ...contextModel, inputTokens, source: "estimate" } });
+        requestSignal.throwIfAborted();
         const response = await traceOperation(trace?.root, "chat.completion", "llm",
           () => withoutAutomaticTracing(() => askModel(context, turnTools, requestSignal, modelSettings, async (text) => {
             pending += text;
             if (pending.length >= 512 || Date.now() - lastFlush >= 100) await flush();
-          }, mode, usageRequested)), (reply) => ({ tool_calls: reply.tool_calls.length, usage_metadata: reply.usage }),
+          }, mode)), (reply) => ({ tool_calls: reply.tool_calls.length, usage_metadata: reply.usage }),
           { ls_provider: provider, ls_model_name: modelSettings.model, mode }).finally(flush);
+        if (response.usage && Number.isSafeInteger(response.usage.input_tokens) && response.usage.input_tokens > 0) {
+          const { input_tokens, output_tokens } = response.usage;
+          await emit(session, { type: "context-usage", usage: { ...contextModel, inputTokens: input_tokens,
+            ...(Number.isSafeInteger(output_tokens) && output_tokens >= 0 ? { outputTokens: output_tokens } : {}), source: "provider" } });
+        }
         return { response, messageId };
       }
 
@@ -485,6 +503,10 @@ async function executeTurn(
         if (repeatedBatches >= 3) {
           pauseReason = "助手连续重复相同的工具操作，已暂停并保留进度。";
           break;
+        }
+        const note = response.content?.trim();
+        if (note && !/<\/?(?:think|reasoning)\b/i.test(note)) {
+          await emit(session, { type: "execution-note", text: note.length > 420 ? note.slice(0, 419) + "…" : note });
         }
         for (const key of keys) seenCalls.add(key);
         const batch: Dialogue[] = [{
@@ -542,7 +564,10 @@ async function executeTurn(
       }
     }
     signal.throwIfAborted();
-    await updatePatch();
+    if (workspace) {
+      await emit(session, { type: "execution-phase", phase: "finalize" });
+      await updatePatch();
+    }
     await emit(session, { type: "assistant", text: answer, messageId: answerMessageId });
     if (pauseReason) await finish("partial", pauseReason);
     else await finish("done", "已完成");
@@ -562,14 +587,14 @@ async function executeTurn(
 }
 
 export async function startTurn(session: Session, prompt: string, settings?: RuntimeSettings, language: Language = defaultLanguage,
-  mode: "auto" | "review" | "direct" = "auto",
+  mode: "auto" | "review" | "direct" = "auto", approvedPlanId?: number,
 ) {
   if (session.controller || session.deleting || session.deleted) return false;
   const taskMode = mode === "auto" && pendingTaskReview(session.events) ? "review" : mode;
   const controller = new AbortController();
   session.controller = controller;
   try {
-    await emit(session, { type: "user", text: prompt });
+    await emit(session, { type: "user", text: prompt, approvedPlanId });
     await status(session, "running", "正在处理");
   } catch (error) {
     session.controller = undefined;

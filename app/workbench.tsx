@@ -8,17 +8,17 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ContextMeter } from "./context-meter";
+import { ExecutionPanel } from "./execution-panel";
 import { useLanguage } from "./language";
 import { McpSettings } from "./mcp-settings";
-import { parseLanguage, translateToolOutput, type Language } from "@/lib/i18n";
+import { resolveContextLimit } from "@/lib/context-limit";
+import { parseLanguage, runStatusLabels, translateToolOutput, type Language } from "@/lib/i18n";
 import { stripToolMarkup } from "@/lib/model-text";
 import { pendingTaskReview } from "@/lib/task-review";
-import type { AgentEvent, McpServerCheck, McpServerConfig, Project, RepositoryIndex, RunStatus, SessionInfo, Settings, SettingsFields, SettingsView } from "@/lib/types";
+import type { AgentEvent, McpServerCheck, McpServerConfig, Project, RepositoryIndex, SessionInfo, Settings, SettingsFields, SettingsView } from "@/lib/types";
 
 const endpoint = "/api/agent";
-const statusNames: Record<RunStatus, string> = {
-  idle: "待发送", running: "运行中", done: "已完成", partial: "待继续", failed: "运行失败", cancelled: "已停止",
-};
 const settingsTabs = [
   { id: "general", label: "通用" },
   { id: "model", label: "模型服务" },
@@ -75,7 +75,9 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
   }, []);
 
   function change(field: keyof SettingsFields, value: string) {
-    setSettings((current) => current ? { ...current, [field]: value } : current);
+    setSettings((current) => current ? { ...current, [field]: value,
+      contextWindowTokens: (field === "baseUrl" || field === "model") && value !== current[field] ? null : current.contextWindowTokens,
+    } : current);
   }
 
   async function save(event: FormEvent) {
@@ -89,7 +91,7 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          baseUrl, model, apiKey, clearApiKey,
+          baseUrl, model, apiKey, clearApiKey, contextWindowTokens: settings.contextWindowTokens,
           databaseUrl, clearDatabaseUrl, embeddingsBaseUrl, embeddingsModel, embeddingsApiKey, clearEmbeddingsApiKey,
           langSmith: { ...langSmith, apiKey: langSmithKey, clearApiKey: clearLangSmithKey },
           mcpServers: settings.mcpServers, projectSkillsEnabled: settings.projectSkillsEnabled,
@@ -218,6 +220,15 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
             <label className="settings-field">{t("模型名称")}
               <input value={settings.model} maxLength={200} placeholder={t("填写服务商提供的模型名称")}
                 onChange={(event) => change("model", event.target.value)} />
+            </label>
+            <label className="settings-field">{t("上下文上限（Token，选填）")}
+              <input type="number" min={1} step={1} value={settings.contextWindowTokens ?? ""}
+                placeholder={String(resolveContextLimit(settings.baseUrl, settings.model, null) ?? "")}
+                onChange={(event) => {
+                  const value = event.target.valueAsNumber;
+                  setSettings((current) => current ? { ...current, contextWindowTokens: Number.isFinite(value) ? value : null } : current);
+                }} />
+              <small>{t("填服务商标注的模型上下文长度。已知模型留空会用默认值。")}</small>
             </label>
             <label className="settings-field">{t("API 密钥")}
               <input type="password" autoComplete="new-password" value={apiKey} maxLength={8000} disabled={clearApiKey}
@@ -662,6 +673,7 @@ export function Workbench() {
   const [decidingInstall, setDecidingInstall] = useState<string>();
   const [navOpen, setNavOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<"execution" | "diff">("execution");
   const [configOpen, setConfigOpen] = useState(false);
   const operation = useRef(0);
   const openSession = useRef<string | undefined>(undefined);
@@ -677,6 +689,7 @@ export function Workbench() {
   const repository = active ? active.repositoryName : project?.name;
   const workspaceLabel = project?.name ?? (selectedWorkspace === "demo" ? t("示例仓库") : repository ?? t("通用对话"));
   const diff = events.findLast((event) => event.type === "diff");
+  const contextUsage = events.findLast((event) => event.type === "context-usage")?.usage;
   const toolResults = new Map(events.flatMap((event) => event.type === "tool-end" ? [[event.callId, event] as const] : []));
   const installResults = new Map(events.flatMap((event) => event.type === "install-result" ? [[event.requestId, event] as const] : []));
   const pendingReview = pendingTaskReview(events);
@@ -886,8 +899,8 @@ export function Workbench() {
       <header className="topbar">
         <button className="icon-button mobile-only" aria-label={t("打开会话")} onClick={() => setNavOpen(true)}><Menu size={20} /></button>
         <div className="topbar-title"><span>{[project?.name, active?.title || t("新建对话")].filter(Boolean).join(" / ")}</span></div>
-        {active ? <div className={"status-pill status-" + status}><span />{t(statusNames[status])}</div> : null}
-        <button className="icon-button mobile-only inspector-toggle" aria-label={t("打开代码审查")} onClick={() => setInspectorOpen(true)}><PanelRight size={19} /></button>
+        {active ? <div className={"status-pill status-" + status}><span />{t(runStatusLabels[status])}</div> : null}
+        <button className="icon-button mobile-only inspector-toggle" aria-label={t("打开执行过程与代码审查")} onClick={() => setInspectorOpen(true)}><PanelRight size={19} /></button>
       </header>
 
       <div className={"transcript" + (events.length ? "" : " transcript-home")} ref={transcript}>
@@ -975,17 +988,34 @@ export function Workbench() {
             </div>
           </div>
         </form>
-        <div className="composer-caption">{selectedWorkspace === "demo" ? t("示例使用内置回复和可运行的测试仓库") : model &&
-          [model, repository ? t("独立工作目录") : t("当前会话没有关联文件夹"), t("/skill 查看 Skills")].join(" · ")}</div>
+        <div className="composer-meta">
+          <div className="composer-caption">{selectedWorkspace === "demo" ? t("示例使用内置回复和可运行的测试仓库") : model &&
+            [model, repository ? t("独立工作目录") : t("当前会话没有关联文件夹"), t("/skill 查看 Skills")].join(" · ")}</div>
+          {selectedWorkspace === "repository" && (model || contextUsage) ? <ContextMeter key={id} usage={contextUsage}
+            limit={settings?.contextLimit ?? null} onConfigure={() => setConfigOpen(true)} /> : null}
+        </div>
       </div>
     </main>
 
-    <aside className={"inspector" + (inspectorOpen ? " is-open" : "")} aria-label={t("代码审查")}>
-      <header className="inspector-header"><GitCompareArrows size={19} /><h2>{t("代码审查")}</h2>
-        <button className="icon-button mobile-only" aria-label={t("关闭代码审查")} onClick={() => setInspectorOpen(false)}><X size={19} /></button>
+    <aside className={"inspector" + (inspectorOpen ? " is-open" : "")} aria-label={t(inspectorTab === "execution" ? "执行过程" : "代码审查")}>
+      <header className="inspector-header">
+        <div className="inspector-views" role="group" aria-label={t("打开执行过程与代码审查")}>
+          <button type="button" aria-pressed={inspectorTab === "execution"} onClick={() => setInspectorTab("execution")}>
+            <Activity size={15} aria-hidden="true" />{t("执行过程")}
+          </button>
+          <button type="button" aria-pressed={inspectorTab === "diff"} onClick={() => setInspectorTab("diff")}>
+            <GitCompareArrows size={15} aria-hidden="true" />{t("代码审查")}
+          </button>
+        </div>
+        <button className="icon-button mobile-only" aria-label={t("关闭侧面板")} onClick={() => setInspectorOpen(false)}><X size={19} /></button>
       </header>
-      <div className="inspector-content"><DiffView key={id} patch={diff?.type === "diff" ? diff.patch : ""}
-        files={diff?.type === "diff" ? diff.files : []} /></div>
+      <div className={"inspector-content" + (inspectorTab === "execution" ? " execution-content" : "")}>
+        {inspectorTab === "execution" ? <ExecutionPanel key={id} events={events} onViewDiff={() => setInspectorTab("diff")} onStopAndAdjust={() => {
+          stop();
+          setInspectorOpen(false);
+          textarea.current?.focus();
+        }} /> : <DiffView key={id} patch={diff?.type === "diff" ? diff.patch : ""} files={diff?.type === "diff" ? diff.files : []} />}
+      </div>
       <div className="inspector-footer">{project?.kind === "folder" ? <FolderOpen size={17} /> : <FolderGit2 size={17} />}<div><strong>{workspaceLabel}</strong>
         <span>{selectedWorkspace === "demo" ? t("列表去重示例") : repository ? t("修改保存到独立工作目录") : model}</span></div>
         <Activity size={16} className={status === "running" ? "active-signal" : "muted"} />

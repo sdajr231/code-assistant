@@ -57,6 +57,14 @@ Once it has enough detail, the assistant proposes a goal, steps, assumptions, an
 
 Reply with changes to the proposal or click **Run this plan** to start editing. If you already know what you want to change, send the request as usual.
 
+## Follow the execution
+
+The **Execution** panel shows the current request or approved goal, brief updates from the assistant, and a timeline of tool calls and results. Failed calls are marked. Expand a call to review details such as test output, or choose an earlier turn to see what happened then.
+
+If the assistant goes off track, select **Stop and adjust** and send updated instructions in the same chat. Review any changes already made in **Code Review**.
+
+The **Context** meter below the message box shows how much of the model's window the latest request used. Open it to see input tokens, output tokens when available, the model limit, and the remaining space. The app starts with an estimate and switches to the provider's count when available. Set the context limit in **Settings → Model Service** if the app does not recognize it.
+
 ## Let the agent install extensions
 
 In a general or project conversation, ask the agent to install an MCP server or a Skill. Here are a few examples.

@@ -216,7 +216,28 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 .source-button:not(:disabled):hover { border-color: #ccd3ef; }
 .source-button span, .workspace-label span { max-width: min(180px, 38vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .key-hint, .composer-caption { color: var(--muted); font-size: 11px; }
-.composer-caption { margin-top: 8px; text-align: center; min-height: 15px; }
+.composer-meta { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; }
+.composer-caption { text-align: center; min-height: 15px; overflow-wrap: anywhere; }
+.context-meter { position: relative; color: var(--muted); font-size: 11px; }
+.context-meter > summary {
+  display: flex; align-items: center; gap: 5px; padding: 2px 6px; border: 1px solid var(--line);
+  border-radius: 6px; list-style: none; cursor: pointer; white-space: nowrap;
+}
+.context-meter > summary::-webkit-details-marker { display: none; }
+.context-meter > summary:hover, .context-meter[open] > summary { background: var(--side); color: var(--ink); }
+.context-track { display: block; width: 28px; height: 4px; overflow: hidden; border-radius: 3px; background: #dce2f1; }
+.context-track > span { display: block; height: 100%; background: var(--accent); }
+.context-track > .is-near-limit { background: #a25125; }
+.context-details {
+  position: absolute; z-index: 2; bottom: calc(100% + 6px); right: 0; width: min(235px, calc(100vw - 24px));
+  padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper);
+  box-shadow: 0 8px 22px #262b4820; line-height: 1.5; overflow-wrap: anywhere;
+}
+.context-details strong { color: var(--ink); }
+.context-details p { margin: 5px 0; }
+.context-details dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; margin: 6px 0; }
+.context-details dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.context-details button { margin-top: 5px; }
 .send-button {
   display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
   border: 0; border-radius: 10px; background: var(--accent); color: white;
@@ -232,9 +253,61 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
   display: flex; align-items: center; gap: 9px; flex: 0 0 65px; padding: 0 17px;
   border-bottom: 1px solid var(--line); color: #4c5582;
 }
-.inspector-header h2 { color: var(--ink); font-size: 13px; font-weight: 700; }
 .inspector-header .icon-button { margin-left: auto; }
+.inspector-views { display: flex; align-items: center; gap: 4px; }
+.inspector-views button {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 5px 8px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 650;
+}
+.inspector-views button:hover { background: var(--side); }
+.inspector-views button[aria-pressed="true"] { background: var(--accent-light); color: var(--accent); }
 .inspector-content { flex: 1; min-height: 0; padding: 13px; overflow: auto; }
+.execution-content { display: flex; flex-direction: column; overflow: hidden; }
+.execution-panel { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
+.execution-overview {
+  display: grid; gap: 6px; max-height: 55%; overflow: auto; padding: 9px; border: 1px solid var(--line);
+  border-radius: 8px; background: #fcfdff; font-size: 12px; line-height: 1.55;
+}
+.execution-overview h3, .execution-overview h4 { margin: 0; font-size: 12px; }
+.execution-picker { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.execution-picker > span { white-space: nowrap; }
+.execution-picker select {
+  width: 100%; min-width: 0; padding: 4px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--paper); color: var(--ink); font: inherit;
+}
+.execution-goal { overflow-wrap: anywhere; }
+.execution-goal summary { color: var(--ink); cursor: pointer; }
+.execution-goal p { margin: 5px 0 0; white-space: pre-wrap; }
+.execution-goal :is(ol, ul) { margin: 4px 0; padding-left: 20px; }
+.execution-indicators { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.execution-indicators .status-pill { align-self: start; }
+.execution-failed, .execution-stop { color: #963e32; }
+.execution-failed { display: inline-flex; align-items: center; gap: 4px; }
+.execution-stop, .execution-diff { align-self: flex-start; }
+.execution-diff { flex-shrink: 0; }
+.execution-hint { margin: 0; color: var(--muted); font-size: 11px; }
+.execution-timeline {
+  flex: 1; min-height: 0; margin: 0; padding: 0 3px; overflow-y: auto;
+  list-style: none; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.execution-timeline > li {
+  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 7px;
+  min-height: 28px; padding: 0 0 9px;
+}
+.execution-timeline > li:not(:last-child)::before {
+  position: absolute; top: 16px; bottom: 3px; left: 7px; width: 1px; background: var(--line); content: "";
+}
+.execution-timeline > li > svg { margin-top: 2px; }
+.execution-timeline > li > div { grid-column: 2; }
+.execution-timeline li :is(strong, code, .execution-hint, .execution-failed) { display: block; }
+.execution-timeline li p { margin: 0; white-space: pre-wrap; }
+.execution-timeline details summary { cursor: pointer; color: var(--accent); }
+.execution-timeline pre {
+  max-height: 170px; overflow: auto; margin: 4px 0 0; padding: 6px; border-radius: 5px;
+  background: var(--side); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px;
+}
+.execution-note { padding: 5px 7px; border-left: 2px solid #cbd1f7; background: var(--side); }
+.execution-note > span { color: var(--muted); font-size: 11px; }
 .inspector-empty {
   display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
   min-height: 210px; padding: 17px; border: 1px dashed #dbe1f1; border-radius: 12px; background: #f9faff;
@@ -358,6 +431,9 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
   .topbar .mobile-only { display: inline-grid; }
   .topbar { padding: 0 10px; flex-basis: 53px; gap: 5px; }
   .composer-area { padding: 9px 12px; }
+  .composer-meta { position: relative; }
+  .context-meter { position: static; }
+  .context-details { max-width: 100%; }
   .welcome { padding: 22px 15px 14px; }
   .welcome p { font-size: 13px; }
   .conversation { padding: 17px 12px; gap: 13px; }
