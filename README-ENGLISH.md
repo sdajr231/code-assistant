@@ -4,7 +4,13 @@ Code Assistant is a coding agent that you run locally and use in your browser. L
 
 The interface supports **Simplified Chinese and English**. Switch languages under **Settings → General → Interface language**.
 
+[简体中文 README](README.md)
+
 If you have a rough idea, the assistant can help you pin down what to change before it starts editing.
+
+- **Multi-agent collaboration.** Two agents review the request and plan acceptance checks in parallel. The primary agent handles execution, and an outcome reviewer checks the result against recorded evidence.
+- **Long-term memory and context compaction.** Recall relevant project conventions in a new chat. When a conversation gets long, the app compacts older messages and tool records to make room for the current task.
+- **Execution history and task evaluation.** See tool calls, retries, code changes, actual test results, and individual acceptance checks on the same page.
 
 ## Getting started
 
@@ -57,6 +63,17 @@ Once it has enough detail, the assistant proposes a goal, steps, assumptions, an
 
 Reply with changes to the proposal or click **Run this plan** to start editing. If you already know what you want to change, send the request as usual.
 
+## Multi-agent collaboration
+
+Once you connect a model, send a task in a general or project conversation to start the workflow. All four roles use the model you configured in Settings.
+
+1. The **Requirements agent** identifies the goal, constraints, and any decisions that need your input.
+2. The **Verification planner** works in parallel with the requirements agent. It proposes observable acceptance checks and edge cases.
+3. The **Primary agent** uses both reviews to decide whether to proceed, ask a question, or propose a plan. It calls tools, edits files, and runs tests. You approve proposed plans and extension installations.
+4. The **Outcome reviewer** checks each acceptance criterion after a normal run using the reply, code diff, tool output, and test records. Checks with insufficient evidence are marked **Unverified**.
+
+The primary agent can continue with the information it has if a review times out or returns an invalid response. Open **Execution** to see each role’s status, comments, and proposed checks.
+
 ## Follow the execution
 
 The **Execution** panel shows the current request or approved goal, brief updates from the assistant, and a timeline of tool calls and results. Failed calls are marked. Expand a call to review details such as test output, or choose an earlier turn to see what happened then.
@@ -64,6 +81,30 @@ The **Execution** panel shows the current request or approved goal, brief update
 If the assistant goes off track, select **Stop and adjust** and send updated instructions in the same chat. Review any changes already made in **Code Review**.
 
 The **Context** meter below the message box shows how much of the model's window the latest request used. Open it to see input tokens, output tokens when available, the model limit, and the remaining space. The app starts with an estimate and switches to the provider's count when available. Set the context limit in **Settings → Model Service** if the app does not recognize it.
+
+## Context compaction
+
+Before each model request, the app estimates the tokens used by messages and tool definitions and reserves room for the response. When the input reaches its budget, the app replaces some older messages with excerpts and removes earlier tool requests and their results in complete batches. The latest user request stays in the model input. You can review the full conversation and tool records in the original chat.
+
+## Tool calls and failure recovery
+
+- **Invalid arguments, denied access, or failed tests.** The agent receives the validation error and can correct its arguments. Two invalid calls to the same tool without a successful call in between disable it for the rest of the turn. Permission errors and failed assertions are returned immediately.
+- **Transient failures and timeouts.** Local reads and tools marked read-only by a trusted MCP server can retry twice. Each read attempt has up to 12 seconds. The first attempt, backoff, and retries share up to 30 seconds and are capped by the time remaining in the turn. An HTTP `Retry-After` delay counts against that budget. **Stop and adjust** cancels any pending retry.
+- **Writes and tests.** Each file edit, test, or potentially mutating MCP call gets one attempt. A test command normally has up to 60 seconds. An unconfirmed write pauses the turn. Check local changes in **Code Review** or verify the outcome in the external service, then continue in the same conversation.
+- **Service isolation.** Each MCP service admits two concurrent calls. Three consecutive calls ending in a transient failure or timeout open its circuit for 30 seconds, followed by a single probe. Other services and local tools remain available. If a required tool is unavailable, the agent can save progress and pause the turn.
+
+The **Execution** panel shows retry delays. Expand a tool result to see each attempt’s duration and failure reason. The evaluation endpoint reports actual retries in `retryAttempts` and calls that succeeded after a retry in `recoveredCalls`.
+
+## Long-term memory
+
+In a project chat, send “Remember that this project runs tests with `npm test`.” In a new chat for the same project, ask “What command runs the tests for this project?” The assistant can recall the stored convention, and **Execution** shows how many entries were saved or recalled.
+
+Memory is stored locally as JSON, by default under `.agent-data/memory/`. It includes conventions you explicitly ask the assistant to remember, approved plans, and summaries of changes with passing local tests. Project memory belongs to the project. General-chat memory belongs to its conversation. Each turn can recall up to four entries using keyword matches with the current request.
+
+## Task evaluation
+
+- Open **Turn evaluation** in the **Execution** panel to see acceptance checks, evidence IDs, test status, elapsed time, and call counts. Checks are marked **Met**, **Unmet**, or **Unverified**. Local test status comes from the actual command, and edits after a passing test are marked as requiring a rerun.
+- The local `GET /api/agent/evaluations` endpoint reports run completion, acceptance, test passes, tool failures, and P50/P95 latency. Use `limit` to set the sample size and `projectId` to filter by project. Acceptance and execution completion are reported separately, and turns awaiting confirmation are counted separately.
 
 ## Let the agent install extensions
 
@@ -149,6 +190,7 @@ Traces include run IDs, model and tool names, timings, status, retrieval counts,
 
 ```sh
 npm run typecheck
+node --test tests/tool-policy.test.mjs
 npm run build
 npm start
 ```
@@ -156,7 +198,12 @@ npm start
 - `app/workbench.tsx` renders the React chat, tool records, and diff review panel.
 - `app/api/agent/[[...parts]]/route.ts` provides the conversation API and event stream.
 - `lib/model.ts` connects to compatible model services and provides the built-in demo.
+- `lib/agent-team.ts` handles requirements review, verification planning, and outcome review.
+- `lib/agent-memory.ts` saves and retrieves local long-term memory.
+- `lib/agent-context.ts` estimates the input budget and compacts context.
+- `lib/agent-evaluation.ts` summarizes tool and test records and aggregates evaluation metrics.
 - `lib/mcp.ts` discovers and calls enabled MCP tools.
+- `lib/tool-policy.ts` handles tool timeouts, retries, and per-service circuit breakers.
 - `lib/skills.ts` discovers `SKILL.md` files and loads instructions and references as needed.
 - `lib/rag.ts` calls the embedding service, stores the repository index in PostgreSQL, and retrieves similar code and documentation.
 - `lib/settings.ts` validates and saves local settings. The UI receives settings with credentials removed.
