@@ -1,5 +1,6 @@
 import type { RunStatus } from "./types";
 
+// 页面和服务端共用语言设置。界面用它选择文案，创建新一轮会话时用它决定默认回复语言。
 export type Language = "zh-CN" | "en";
 
 export const defaultLanguage: Language = "zh-CN";
@@ -12,12 +13,14 @@ export function parseLanguage(value: string | undefined): Language {
   return value === "en" ? "en" : defaultLanguage;
 }
 
+// 从浏览器发来的 Cookie 恢复语言偏好；首次访问或值不受支持时回到简体中文。
 export function requestLanguage(request: Request): Language {
   const entry = request.headers.get("cookie")?.split(";").map((cookie) => cookie.trim())
     .find((cookie) => cookie.startsWith(languageCookie + "="));
   return parseLanguage(entry?.slice(languageCookie.length + 1));
 }
 
+// 这些提示包含文件数、模型名或状态码等动态值，匹配固定句式后保留其中的实际数据。
 const notices: [RegExp, string][] = [
   [/^提交 (\S+) 已索引 (\d+) 个文件、(\d+) 个片段。$/, "Indexed $2 files and $3 chunks at commit $1."],
   [/^已导入「(.+)」。回到模型对话，输入 \/skill 查看。$/, "Imported “$1”. Send /skill in a model-backed chat to find it."],
@@ -53,6 +56,7 @@ const notices: [RegExp, string][] = [
 
 export type Translator = (message: string, values?: Record<string, string | number>) => string;
 
+// 静态文案先查字典，动态通知再匹配句式；最后把模板变量替换为本次的实际值。
 export function translate(language: Language, message: string, values?: Record<string, string | number>) {
   let result = message;
   if (language === "en") {
@@ -65,6 +69,7 @@ export function translate(language: Language, message: string, values?: Record<s
   return values ? result.replace(/\$\{(\w+)\}/g, (placeholder, key: string) => String(values[key] ?? placeholder)) : result;
 }
 
+// 工具结果里可能混有用户代码和日志。这里识别应用生成的提示，测试结果和 Skill 正文只处理首行状态。
 export function translateToolOutput(language: Language, tool: string, text: string) {
   if (language === defaultLanguage || tool.startsWith("MCP · ")) return text;
   if (tool === "连接 MCP 服务") {

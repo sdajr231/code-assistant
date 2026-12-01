@@ -4,6 +4,7 @@ import { languageCookie, parseLanguage, translate } from "@/lib/i18n";
 import { LanguageProvider } from "./language";
 import "./globals.css";
 
+// 服务器生成页面时先从 Cookie 取语言；标题和页面内容因此能使用同一种语言。
 async function savedLanguage() {
   return parseLanguage((await cookies()).get(languageCookie)?.value);
 }
@@ -16,6 +17,7 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
+// 把服务器读到的语言交给 React。页面加载后，子组件通过 useLanguage 读取或切换语言。
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const language = await savedLanguage();
   return <html lang={language}><body><LanguageProvider initialLanguage={language}>{children}</LanguageProvider></body></html>;

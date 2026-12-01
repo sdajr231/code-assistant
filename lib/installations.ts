@@ -8,6 +8,7 @@ import type { ExtensionInstallation, McpServerConfig } from "./types";
 const tools = z.array(z.string().min(1).max(128)).min(1).max(24).optional();
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,23}$/);
 const environment = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
+// 三个提案工具只描述安装来源及预期参数；模型提出方案后，由会话模块等待用户确认。
 const installSchemas = {
   propose_http_mcp: z.strictObject({ id, url: z.string().max(2000), tokenEnv: environment.optional(), tools }),
   propose_npm_mcp: z.strictObject({
@@ -33,12 +34,14 @@ export function isInstallTool(name: string): name is InstallToolName {
   return Object.hasOwn(installSchemas, name);
 }
 
+// 过滤 Windows 保留设备名和非法字符，防止下载的文件名指向系统设备或越出目录。
 function safeSegment(segment: string) {
   return segment.length > 0 && !segment.startsWith(".") && !/[. ]$/.test(segment)
     && !/[\\/:*?"<>|\u0000-\u001f]/.test(segment)
     && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(segment);
 }
 
+// 把 GitHub 链接区分为单个原始文件和仓库目录，逐个检查路径片段，再构造后续下载请求。
 function githubSource(source: string) {
   const url = URL.parse(source.trim());
   if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.port) {
@@ -64,6 +67,7 @@ function githubSource(source: string) {
   throw new SkillInputError("请提供公开 GitHub 仓库、Skill 文件夹或直接指向 SKILL.md 的链接。");
 }
 
+// 把模型生成的参数校验成可保存、可在确认卡片上展示的安装方案。
 export function installationFromTool(tool: InstallToolName, input: unknown): ExtensionInstallation {
   if (tool === "propose_skill_install") {
     const { url } = installSchemas.propose_skill_install.parse(input);
@@ -75,12 +79,14 @@ export function installationFromTool(tool: InstallToolName, input: unknown): Ext
     return { kind: "mcp", server: parseMcpServer({ ...fields, transport: "http", tools }) };
   }
 
+  // 固定官方 registry 并用 -y 跳过 npx 交互确认，避免连到镜像源或卡在提问。
   const { id, package: npmPackage, args = [], env, tools = ["*"] } = installSchemas.propose_npm_mcp.parse(input);
   return { kind: "mcp", server: parseMcpServer({ id, transport: "stdio", command: "npx", env, tools,
     args: ["-y", "--registry=https://registry.npmjs.org", "--", npmPackage, ...args],
   }) };
 }
 
+// 边下载边检查累计大小，并将调用方的取消信号传给 fetch。
 async function download(url: string, signal: AbortSignal, limit: number) {
   const response = await fetch(url, { signal, redirect: "error", headers: { "User-Agent": "local-coding-agent" } });
   if (!response.ok || !response.body) throw new SkillInputError(`无法从 GitHub 读取 Skill 文件（HTTP ${response.status}）。请确认链接、版本和访问权限。`);
@@ -115,6 +121,7 @@ async function downloadSkill(source: string, signal: AbortSignal) {
   const { directory } = github;
   const repository = encodePath([github.owner, github.repo]);
   const api = "https://api.github.com/repos/" + repository;
+  // 先把分支名解析成具体提交，再从该提交下载目录和文件，确保同一个 Skill 的内容来自同一版本。
   const revision = github.ref ? "/commits/" + encodeURIComponent(github.ref) : "/commits?per_page=1";
   const revisionResponse: unknown = JSON.parse((await download(api + revision, signal, 96_000)).toString("utf8"));
   const { sha } = commitSchema.parse(Array.isArray(revisionResponse) ? revisionResponse[0] : revisionResponse);
@@ -123,6 +130,7 @@ async function downloadSkill(source: string, signal: AbortSignal) {
   let remaining = 5_000_000;
   let directories = 0;
 
+  // 只收集普通文件与子目录；递归深度、总大小和文件数都受限制。
   async function collect(segments: string[]) {
     if (++directories > 24 || segments.length > 8) throw new SkillInputError("这个 Skill 目录太大，无法一次安装。");
     const location = encodePath([...directory, ...segments]);
@@ -148,6 +156,7 @@ async function downloadSkill(source: string, signal: AbortSignal) {
   return files;
 }
 
+// 用户确认后才进入这里。Skill 写入个人目录；MCP 先连通并检查工具，再保存服务配置。
 export async function installExtension(installation: ExtensionInstallation, signal: AbortSignal) {
   if (installation.kind === "skill") {
     const files = await downloadSkill(installation.source, signal);
@@ -169,6 +178,7 @@ export async function installExtension(installation: ExtensionInstallation, sign
     const missing = server.tools.filter((name) => name !== "*" && !enabled.includes(name));
     if (missing.length) throw new SettingsInputError("服务无法提供这些请求的工具：" + missing.join("、"));
     if (!enabled.length) throw new SettingsInputError("服务已连接，但没有发现可用工具。");
+    // 把这次实际发现并启用的工具名保存下来，今后连接时按这份名单开放。
     await addMcpServer({ ...server, tools: enabled }, signal);
     return `已安装 MCP「${server.id}」，开启 ${enabled.length} 个工具。下一条消息即可调用。`;
   } finally {

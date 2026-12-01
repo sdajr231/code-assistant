@@ -19,6 +19,7 @@ import { createAgentTrace, langSmithUploadError, traceOperation, uploadAgentTrac
 import { getPatch, openWorkspace, toolSchemas, useTool, type ToolName, type Workspace } from "./workspace";
 import type { AgentEvent, NewEvent, Project, RunStatus, SessionInfo, TraceUpload, WorkspaceKind } from "./types";
 
+// Session 表示一整段对话；一次用户发送到助手结束称为一轮。emitter 用来推送实时事件，controller 管当前运行。
 type Session = {
   info: SessionInfo;
   repository?: RepositorySettings;
@@ -29,6 +30,7 @@ type Session = {
   deleted?: boolean;
 };
 
+// 同一 Node 进程内复用正在加载的会话和事件订阅；跨进程重启时，历史由 loadSession 从磁盘重建。
 const state = globalThis as typeof globalThis & { localCodingSessions?: Map<string, Promise<Session | null>> };
 const sessions = state.localCodingSessions ??= new Map();
 const sessionRoot = path.join(dataRoot, "sessions");
@@ -37,6 +39,7 @@ const eventFile = (id: string) => path.join(sessionRoot, id, "events.jsonl");
 const turnTimeout = 240_000;
 const summaryReserve = 30_000;
 
+// 事件先追加到 events.jsonl，每行一个 JSON 对象；写入成功后再更新内存并通知 SSE 订阅者。
 async function emit(session: Session, content: NewEvent) {
   const event: AgentEvent = { ...content, id: session.events.length + 1, at: new Date().toISOString() };
   await appendFile(eventFile(session.info.id), JSON.stringify(event) + "\n", "utf8");
@@ -50,6 +53,7 @@ function status(session: Session, value: RunStatus, text: string, traceUpload?: 
   return emit(session, { type: "status", status: value, text, traceUpload });
 }
 
+// 根据 info.json 找回会话资料，依次读完事件日志，再用最后一条状态事件恢复界面。
 async function loadSession(id: string): Promise<Session | null> {
   const content = await readFile(path.join(sessionRoot, id, "info.json"), "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -63,6 +67,7 @@ async function loadSession(id: string): Promise<Session | null> {
   }
   const log = await readFile(eventFile(id), "utf8");
   const events: AgentEvent[] = [];
+  // 一次中断可能只写了半行 JSON。只解析以换行结尾的记录，并把不完整的末行从磁盘移除。
   const completeLines = log.split("\n").slice(0, -1);
   for (const line of completeLines) if (line) events.push(JSON.parse(line) as AgentEvent);
   if (!log.endsWith("\n") && log.length) {
@@ -72,6 +77,7 @@ async function loadSession(id: string): Promise<Session | null> {
   if (lastStatus?.type === "status") info.status = lastStatus.status;
   info.updatedAt = events.at(-1)?.at ?? info.updatedAt;
   const session = { info, repository, events, emitter: new EventEmitter() };
+  // 原进程已经退出，运行中的工具无法在此处接着执行。把中断状态记下来，用户可以检查已有改动后继续。
   const installResults = new Map(events.flatMap((event) => event.type === "install-result" ? [[event.requestId, event] as const] : []));
   for (const result of installResults.values()) {
     if (result.state === "installing") await emit(session, { type: "install-result", requestId: result.requestId,
@@ -81,6 +87,7 @@ async function loadSession(id: string): Promise<Session | null> {
   return session;
 }
 
+// 缓存的是加载中的 Promise。多个请求同时打开同一会话时，可以等待同一次磁盘读取。
 export async function getSession(id: string) {
   if (!validId.test(id)) return null;
   const pending = sessions.get(id) ?? loadSession(id);
@@ -108,6 +115,7 @@ export async function listSessions() {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
+// 先保存会话 ID、标题和仓库配置，再创建空日志；用户消息及后续每一步都追加到该日志中。
 export async function createSession(workspace: WorkspaceKind, prompt: string, repository?: RepositorySettings, project?: Project) {
   const id = randomUUID();
   const info: SessionInfo = {
@@ -123,6 +131,7 @@ export async function createSession(workspace: WorkspaceKind, prompt: string, re
   return session;
 }
 
+// 把历史记录移入本机回收目录并关闭订阅，工作目录里的代码改动可留给用户检查。
 export async function deleteSession(session: Session) {
   if (session.controller || session.deleting || session.deleted) return false;
   session.deleting = true;
@@ -140,6 +149,7 @@ export async function deleteSession(session: Session) {
   }
 }
 
+// 收到用户决定后重新查安装卡片；已处理的请求会被拒绝，避免连续点击启动两次安装。
 export async function decideInstallation(session: Session, requestId: string, approve: boolean) {
   const request = session.events.find((event) => event.type === "install-request" && event.requestId === requestId);
   if (request?.type !== "install-request") return "missing";
@@ -191,6 +201,7 @@ const toolLabels: Record<ToolName, string> = {
   run_tests: "运行测试",
 };
 
+// 这些字符串会作为系统指令发给模型；能执行哪些工具，还由下面的工具列表和参数校验决定。
 const systemPrompt = [
   "You are a coding assistant in a local development workspace. Follow any explicit language request from the user.",
   "Answer conversational or conceptual questions directly. For repository questions, inspect repository evidence using read-only tools.",
@@ -213,6 +224,7 @@ const reviewInstructions = [
   "If the goal can be scoped with reasonable assumptions, call propose_task_plan. State the smallest useful scope, label assumptions, and give observable acceptance checks. Explain material trade-offs when there are real alternatives. Await confirmation after presenting a plan.",
 ].join(" ");
 
+// 挑出近期工具结果，给中断续聊和上下文裁剪使用。测试记录保留首尾，以兼顾退出码和末尾报错。
 function recentToolEvidence(events: AgentEvent[]) {
   const starts = new Map(events.flatMap((event) => event.type === "tool-start" ? [[event.callId, event.text]] : []));
   return events.flatMap((event) => {
@@ -223,6 +235,7 @@ function recentToolEvidence(events: AgentEvent[]) {
   }).slice(-6).join("\n\n");
 }
 
+// 只有上一轮暂停、失败或取消时才额外附上近期工具结果，帮助助手判断从哪里接着做。
 function previousToolEvidence(events: AgentEvent[]) {
   const currentTurn = events.findLastIndex((event) => event.type === "user");
   const previous = events.slice(0, currentTurn);
@@ -248,6 +261,7 @@ function dialogueSize(batch: Dialogue[]) {
   ), 0);
 }
 
+// 一轮 Agent 的主要流程：打开工作目录，准备上下文，循环调用模型和工具，最后保存回答、改动和状态。
 async function executeTurn(
   session: Session, prompt: string, signal: AbortSignal, workSignal: AbortSignal, language: Language, settings?: RuntimeSettings,
   taskMode: "auto" | "review" | "direct" = "auto",
@@ -264,6 +278,7 @@ async function executeTurn(
   } catch {
     console.warn("LangSmith trace setup failed");
   }
+  // 修改文件后以及本轮收尾时读取实际 Git diff，页面显示的改动由工作目录生成。
   const updatePatch = async () => {
     if (workspace) await emit(session, { type: "diff", ...(await getPatch(workspace)) });
   };
@@ -307,6 +322,7 @@ async function executeTurn(
     if (settings && requestedSkill && !skills.has(requestedSkill)) {
       throw new Error("找不到 Skill「" + requestedSkill + "」。发送 /skill 查看当前可用的 Skills。");
     }
+    // 审查需求阶段仅允许本地只读操作，所以先判断模式，再决定是否连接外部 MCP 服务。
     if (settings && !listSkills && !reviewOnly && settings.mcpServers.some(({ tools }) => tools.length)) {
       const callId = randomUUID();
       const tool = "连接 MCP 服务";
@@ -319,6 +335,7 @@ async function executeTurn(
       ...(mcp ? [...mcp.tools.values()].map(({ definition }) => definition) : []), ...installModelTools];
     const readOnlyTools = modelTools.filter(({ function: { name } }) => repositoryReadTools.has(name));
     let proposals = 0;
+    // 工具调度入口。模型给出名称和 JSON 参数，这里选择本地工具、MCP、Skill 或安装提案，并记录真实执行结果。
     const runTool = async (tool: string, argumentsText: string, executionSignal: AbortSignal = signal) => {
       executionSignal.throwIfAborted();
       const callId = randomUUID();
@@ -344,6 +361,7 @@ async function executeTurn(
       try {
         executionSignal.throwIfAborted();
         const target = workspace;
+        // 安装工具在这一步只创建待确认卡片；连接新服务或下载文件要等 decideInstallation 收到确认。
         const propose = installationTool ? async () => {
           if (proposals >= 4) return { ok: false, text: "本轮最多可以提出 4 项安装。" };
           const installation = installationFromTool(installationTool, input);
@@ -384,6 +402,7 @@ async function executeTurn(
         if (!result.ok) throw new Error(result.text);
       }
       const indexSettings = { ...settings, repositoryPath: repository?.repositoryPath ?? "" };
+      // 可选的 RAG 在本轮开始时按提交查代码片段；即使索引不可用，助手仍可以直接读工作目录。
       if (workspace && repository?.kind !== "folder" && canIndex(indexSettings)) {
         const tool = "检索仓库索引";
         const callId = randomUUID();
@@ -400,6 +419,7 @@ async function executeTurn(
             + results.map(({ file, line, content }) => file + ":" + line + "\n" + content).join("\n\n");
         }
       }
+      // 磁盘保留整段聊天；这里挑的是本轮发给模型的最近 18 条用户消息、助手回复和方案记录。
       const history = session.events.filter((event) => event.type === "user" || event.type === "assistant" || event.type === "task-review").slice(-18);
       const installed = session.events.flatMap((event) => event.type === "install-result" && event.state !== "installing" ? [event] : []).slice(-4);
       const systemContext = systemPrompt
@@ -417,6 +437,7 @@ async function executeTurn(
         return content ? [{ role: "assistant", content: content.slice(0, 6_000) }] : [];
       });
       let modelRound = 0;
+      // 一次模型请求可能只是整个任务的一步。先合并短小的文本片段，再分批推给浏览器，减少事件写入次数。
       async function streamAnswer(context: Dialogue[], mode: "auto" | "none", requestSignal: AbortSignal) {
         requestSignal.throwIfAborted();
         await emit(session, mode === "auto" ? { type: "execution-phase", phase: "model", round: ++modelRound }
@@ -432,6 +453,7 @@ async function executeTurn(
         }
         const hostname = URL.parse(modelSettings.baseUrl)?.hostname;
         const provider = hostname === "api.deepseek.com" ? "deepseek" : hostname === "api.openai.com" ? "openai" : "openai-compatible";
+        // 发送前估算消息和工具定义所占的 Token。供应商返回用量后，再写一条事件更新页面读数。
         const turnTools = [...(reviewOnly ? readOnlyTools : modelTools), ...(canReview ? taskReviewTools : [])];
         const inputTokens = estimateContextInput(context, mode === "auto" ? turnTools : []);
         const contextModel = { model: modelSettings.model, limitTokens };
@@ -457,6 +479,7 @@ async function executeTurn(
       let trimmedHistory = false;
       const seenCalls = new Set<string>();
       const batches: { messages: Dialogue[]; size: number }[] = [];
+      // ReAct 循环从这里开始：根据当前上下文问模型，执行它选的工具，再带着工具结果进入下一轮。
       while (!workSignal.aborted) {
         const compactedEvidence = trimmedHistory ? recentToolEvidence(session.events.slice(firstEvent)) : "";
         const compactedSkills = trimmedHistory ? [...activeSkills].filter(([name]) => name !== requestedSkill).map(([, body]) => body).join("\n\n") : "";
@@ -486,6 +509,7 @@ async function executeTurn(
           answerMessageId = messageId;
           break;
         }
+        // 模型要求澄清或提交方案时，先验证卡片内容并等待用户；同一批里的其他工具不会抢先修改文件。
         const reviewCall = canReview ? response.tool_calls.find(isTaskReviewCall) : undefined;
         if (reviewCall) {
           reviewOnly = true;
@@ -498,6 +522,7 @@ async function executeTurn(
             if (!(error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
           }
         }
+        // 按工具名和参数识别反复出现的调用。成功改过文件后会清空记录，因为再读同一文件可能得到新结果。
         const keys = response.tool_calls.map(toolRequestKey);
         repeatedBatches = keys.every((key) => seenCalls.has(key)) ? repeatedBatches + 1 : 0;
         if (repeatedBatches >= 3) {
@@ -514,6 +539,7 @@ async function executeTurn(
           ...(response.reasoning_content ? { reasoning_content: response.reasoning_content } : {}),
         }];
         const proposing = response.tool_calls.some((call) => isInstallTool(call.function.name));
+        // 按模型给出的顺序执行这批调用，并用 tool_call_id 把每个结果对应回原请求。
         for (const call of response.tool_calls) {
           if (workSignal.aborted) break;
           const result = reviewCall ? { ok: false, text: "Invalid clarification or plan. Call the review tool again using its argument schema." }
@@ -538,12 +564,14 @@ async function executeTurn(
         const size = dialogueSize(batch);
         batches.push({ messages: batch, size });
         batchesSize += size;
+        // 这里的 48,000 是工具交互批次的字符预算。整批移除旧调用及其结果，可以保留调用与回执的对应关系。
         while (batchesSize > 48_000 && batches.length > 1) {
           batchesSize -= batches[0].size;
           batches.shift();
           trimmedHistory = true;
         }
       }
+      // 留出的时间用来生成进度小结，此次模型请求关闭工具，避免暂停过程中又开始新的操作。
       if (!answer) {
         signal.throwIfAborted();
         pauseReason ??= "接近本轮运行时限，可以在同一对话里继续。";
@@ -568,6 +596,7 @@ async function executeTurn(
       await emit(session, { type: "execution-phase", phase: "finalize" });
       await updatePatch();
     }
+    // done 表示这轮对话正常结束；是否通过测试要单独看 run_tests 的退出码和结果。
     await emit(session, { type: "assistant", text: answer, messageId: answerMessageId });
     if (pauseReason) await finish("partial", pauseReason);
     else await finish("done", "已完成");
@@ -586,6 +615,7 @@ async function executeTurn(
   }
 }
 
+// HTTP 接口从这里启动一轮任务。先占用会话并写入用户消息，再把耗时的模型循环交给后台运行。
 export async function startTurn(session: Session, prompt: string, settings?: RuntimeSettings, language: Language = defaultLanguage,
   mode: "auto" | "review" | "direct" = "auto", approvedPlanId?: number,
 ) {
@@ -600,6 +630,7 @@ export async function startTurn(session: Session, prompt: string, settings?: Run
     session.controller = undefined;
     throw error;
   }
+  // signal 控制整轮时限和用户取消，workSignal 会提前到期，给汇总当前进度留下时间。
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout)]);
   const workSignal = AbortSignal.any([signal, AbortSignal.timeout(turnTimeout - summaryReserve)]);
   void executeTurn(session, prompt, signal, workSignal, language, settings, taskMode)

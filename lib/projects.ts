@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { dataRoot, parseTestCommand, type RepositorySettings } from "./settings";
 import type { Project } from "./types";
+// 项目记录保存在本机数据目录中，每个项目用 UUID 命名一个 JSON 文件。
 import { isGitRepository } from "./workspace";
 
 const projectsRoot = path.join(dataRoot, "projects");
@@ -16,6 +17,7 @@ const projectInput = z.object({
 
 export class ProjectInputError extends Error {}
 
+// 创建会话时从项目记录提取路径、类型和测试命令，交给工作区模块使用。
 export function projectRepository(project: Project): RepositorySettings {
   return { repositoryPath: project.folderPath, testCommand: project.testCommand, kind: project.kind };
 }
@@ -38,6 +40,7 @@ export async function listProjects() {
   return projects.flatMap((project) => project ? [project] : []).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+// 先把用户填写的路径解析为实际目录，验证测试命令，再决定后续使用 Git worktree 还是普通文件夹副本。
 export async function createProject(input: unknown): Promise<Project> {
   const parsed = projectInput.safeParse(input);
   if (!parsed.success) throw new ProjectInputError("请填写本机文件夹路径，项目名称最多 80 字。");
@@ -63,6 +66,7 @@ export async function createProject(input: unknown): Promise<Project> {
   await mkdir(projectsRoot, { recursive: true });
   const temporary = path.join(projectsRoot, project.id + ".tmp");
   try {
+    // 先写临时文件再改名，让项目列表只读到写完整的 JSON。
     await writeFile(temporary, JSON.stringify(project), { encoding: "utf8", flag: "wx" });
     await rename(temporary, path.join(projectsRoot, project.id + ".json"));
   } finally {

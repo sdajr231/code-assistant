@@ -16,6 +16,7 @@ type Skill = { name: string; description: string; root: string; directory: strin
 
 export class SkillInputError extends Error {}
 
+// SKILL.md 开头两个 --- 之间是 YAML，name 和 description 用于发现与选择这个 Skill。
 function parseMetadata(text: string) {
   const header = frontmatter.exec(text);
   if (!header) return;
@@ -23,6 +24,7 @@ function parseMetadata(text: string) {
   return parsed.success ? parsed.data : undefined;
 }
 
+// 枚举目录时只读每个文件开头的元数据，避免为了展示目录就把所有正文读入模型上下文。
 async function skillMetadata(root: string, relative: string) {
   const file = await open(await filePath(root, relative), "r");
   try {
@@ -35,6 +37,7 @@ async function skillMetadata(root: string, relative: string) {
   }
 }
 
+// 拒绝二进制或超大文件；元数据只从开头 8KB 解析，正文留到加载时再读。
 function validateSkillDocument(document: unknown) {
   if (typeof document !== "string" || Buffer.byteLength(document) > 96_000 || /[\x00\ufffd]/.test(document)) {
     throw new SkillInputError("请选择小于 96 KB 的 UTF-8 SKILL.md 文件。");
@@ -49,6 +52,7 @@ function validateSkillDocument(document: unknown) {
   return metadata;
 }
 
+// 导入单个文件时以元数据里的 name 命名个人目录，wx 保证不会覆盖已安装的同名文件。
 export async function importPersonalSkill(document: unknown) {
   const metadata = validateSkillDocument(document);
   await mkdir(dataRoot, { recursive: true });
@@ -64,6 +68,7 @@ export async function importPersonalSkill(document: unknown) {
   return metadata;
 }
 
+// 带附件的 Skill 先写进临时目录，所有文件成功写入后再整体改名，避免半成品出现在目录里。
 export async function installPersonalSkillFiles(files: ReadonlyMap<string, Buffer>, signal: AbortSignal) {
   const metadata = validateSkillDocument(files.get("SKILL.md")?.toString("utf8"));
   await mkdir(dataRoot, { recursive: true });
@@ -98,6 +103,7 @@ export async function installPersonalSkillFiles(files: ReadonlyMap<string, Buffe
   }
 }
 
+// 依次检查个人目录和项目目录；同名时保留先发现的版本。用户显式点名时也会检查该名称。
 export async function discoverSkills(workspaceRoot?: string, requestedName?: string) {
   const roots: Pick<Skill, "root" | "directory" | "scope">[] = [
     { root: dataRoot, directory: "skills", scope: "personal" },
@@ -125,6 +131,7 @@ export async function discoverSkills(workspaceRoot?: string, requestedName?: str
   return skills;
 }
 
+// 发给模型的是一份有限长度的简介列表。完整操作步骤由模型选中某个 Skill 后再读取。
 export function skillCatalog(skills: ReadonlyMap<string, Skill>) {
   return [...skills.values()].slice(0, 40).map(({ name, description, scope }) => ({
     name, description: description.slice(0, 260), scope,
@@ -148,6 +155,7 @@ export const skillModelTools: ModelTool[] = (Object.keys(skillSchemas) as SkillT
   type: "function", function: { name, description: descriptions[name], parameters: z.toJSONSchema(skillSchemas[name]) },
 }));
 
+// load_skill 把操作说明加入本轮已加载集合；read_skill_resource 只允许读取已加载 Skill 下的可见文本资料。
 export async function useSkill(
   skills: ReadonlyMap<string, Skill>, active: Map<string, string>, tool: SkillToolName, input: unknown,
 ): Promise<ToolResult> {

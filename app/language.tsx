@@ -6,6 +6,7 @@ import { languageCookie, translate, type Language, type Translator } from "@/lib
 type LanguageSettings = { language: Language; setLanguage: (language: Language) => void; t: Translator };
 const LanguageContext = createContext<LanguageSettings | null>(null);
 
+// 组件调用 t(...) 时使用这里的语言状态。切换后 React 会重新渲染，Cookie 负责记住下次打开时的选择。
 export function LanguageProvider({ initialLanguage, children }: { initialLanguage: Language; children: ReactNode }) {
   const [language, setCurrentLanguage] = useState(initialLanguage);
 

@@ -10,6 +10,7 @@ type RequestEvent = Extract<AgentEvent, { type: "user" }>;
 type ToolEnd = Extract<AgentEvent, { type: "tool-end" }>;
 type Turn = { request: RequestEvent; events: AgentEvent[] };
 
+// 按用户消息切分轮次。一轮可以包含多次模型请求和工具调用；逐字输出留给聊天区显示。
 function splitTurns(events: AgentEvent[]) {
   const turns: Turn[] = [];
   for (const event of events) {
@@ -19,11 +20,13 @@ function splitTurns(events: AgentEvent[]) {
   return turns;
 }
 
+// 轮次下拉和目标摘要用单行预览；连续空白压成一个空格，超长截断。
 function preview(text: string, limit: number) {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > limit ? line.slice(0, limit - 1) + "…" : line;
 }
 
+// 时间线和聊天区使用同一份事件列表。切换轮次只改变这里的查看范围，无需重新向模型提问。
 export function ExecutionPanel({ events, onStopAndAdjust, onViewDiff }: {
   events: AgentEvent[]; onStopAndAdjust: () => void; onViewDiff: () => void;
 }) {
@@ -36,6 +39,7 @@ export function ExecutionPanel({ events, onStopAndAdjust, onViewDiff }: {
   const turn = turns.find(({ request }) => request.id === selected) ?? latest;
   const turnId = turn?.request.id;
   const lastStepId = turn?.events.at(-1)?.id;
+  // 只有在跟随最新进度时才滚到底部，用户向上查旧结果时保留滚动位置。
   useEffect(() => {
     if (stepList.current && selected === undefined && followLatest.current) {
       stepList.current.scrollTop = stepList.current.scrollHeight;
@@ -48,13 +52,16 @@ export function ExecutionPanel({ events, onStopAndAdjust, onViewDiff }: {
     <span>{t("发送任务后，这里会显示助手的操作和结果。")}</span>
   </div>;
 
+  // 本轮状态取最后一条 status 事件；还没有状态时按运行中显示。
   const lastStatus = turn.events.findLast((event) => event.type === "status");
   const status = lastStatus?.status ?? "running";
   const running = status === "running";
   const lastDiff = turn.events.findLast((event) => event.type === "diff");
   const requests = new Map(turn.events.flatMap((event) => event.type === "install-request" ? [[event.requestId, event.installation] as const] : []));
+  // 工具开始和结束是独立事件。按 callId 关联后，才能在同一行展示工具名称、执行状态和真实输出。
   const results = new Map<string, ToolEnd>(turn.events.flatMap((event) => event.type === "tool-end" ? [[event.callId, event] as const] : []));
   const failedTools = [...results.values()].filter(({ ok }) => !ok).length;
+  // 如果本轮由“按方案执行”启动，按事件 ID 找出用户当时确认的那份目标与验收条件。
   const approved = events.find((event) => event.id === turn.request.approvedPlanId && event.type === "task-review");
   const plan = approved?.type === "task-review" && approved.review.kind === "plan" ? approved.review : undefined;
 
@@ -92,10 +99,12 @@ export function ExecutionPanel({ events, onStopAndAdjust, onViewDiff }: {
       {status === "cancelled" && turn === latest ? <p className="execution-hint">{t("可以补充要求后继续。已生成的改动可在代码审查中查看。")}</p> : null}
     </div>
 
+    {/* 滚离底部超过 32px 视为用户在翻看历史，暂停自动跟随；滚回底部后恢复。 */}
     <ol className="execution-timeline" ref={stepList} aria-label={t("执行步骤")} onScroll={(event) => {
       const list = event.currentTarget;
       followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 32;
     }}>
+      {/* 时间线只渲染执行类事件；助手正文和逐字片段由聊天区显示。 */}
       {turn.events.map((event) => {
         switch (event.type) {
           case "execution-phase": {

@@ -12,6 +12,7 @@ import type { AgentEvent } from "@/lib/types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// 同一文件处理 /api/agent 下的多个路径。例如 /api/agent/abc/stream 的 parts 是 ["abc", "stream"]。
 type Params = { params: Promise<{ parts?: string[] }> };
 const message = z.object({ prompt: z.string().trim().min(1).max(12_000), mode: z.enum(["auto", "review", "direct"]).optional() });
 const newTask = message.extend({ workspace: z.enum(["demo", "repository"]), projectId: z.uuid().optional() });
@@ -22,12 +23,14 @@ function local(request: Request) {
   return /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(request.headers.get("host") ?? "");
 }
 
+// 写操作会检查本机 Host 和浏览器的 Origin，确保请求来自同一来源的本机页面。
 function localMutation(request: Request) {
   const host = request.headers.get("host");
   const origin = request.headers.get("origin");
   return local(request) && (origin === "http://" + host || origin === "https://" + host);
 }
 
+// 索引接口按 projectId 找到仓库路径，再合并已保存的向量和数据库设置。
 async function indexSettings(request: Request) {
   const projectId = new URL(request.url).searchParams.get("projectId");
   const project = projectId ? await getProject(projectId) : null;
@@ -44,6 +47,7 @@ function problem(text: string, status: number) {
   return json({ error: text }, status);
 }
 
+// SSE 是服务器往浏览器推送事件的长连接。lastId 记录这个客户端已收到哪一条，供重连后补读。
 function stream(request: Request, session: NonNullable<Awaited<ReturnType<typeof getSession>>>) {
   const url = new URL(request.url);
   let lastId = Math.max(0, Number(url.searchParams.get("after")) || 0, Number(request.headers.get("last-event-id")) || 0);
@@ -58,6 +62,7 @@ function stream(request: Request, session: NonNullable<Awaited<ReturnType<typeof
         controller.enqueue(encoder.encode("id: " + event.id + "\ndata: " + JSON.stringify(event) + "\n\n"));
       };
       const heartbeat = setInterval(() => {
+        // 空闲时也发心跳。以冒号开头的 SSE 行是注释，浏览器不会把它当作聊天事件。
         if (!closed) controller.enqueue(encoder.encode(": keep-alive\n\n"));
       }, 15_000);
       cleanup = () => {
@@ -76,6 +81,7 @@ function stream(request: Request, session: NonNullable<Awaited<ReturnType<typeof
         controller.enqueue(encoder.encode("event: deleted\ndata: {}\n\n"));
         onAbort();
       }
+      // 先订阅实时事件，再补发历史。两条路径共用 push，旧序号会被跳过。
       session.emitter.on("event", push);
       session.emitter.once("deleted", onDeleted);
       for (const event of session.events) push(event);
@@ -91,6 +97,7 @@ function stream(request: Request, session: NonNullable<Awaited<ReturnType<typeof
   });
 }
 
+// GET 用来读取工作台、会话快照或事件流；客户端用快照还原界面，再订阅后续变化。
 export async function GET(request: Request, { params }: Params) {
   if (!local(request)) return problem("请从本机访问。", 403);
   const parts = (await params).parts ?? [];
@@ -123,11 +130,13 @@ export async function GET(request: Request, { params }: Params) {
   return problem("找不到该接口。", 404);
 }
 
+// POST 接受用户操作并转给相应模块。读聊天主流程可直接看下面创建会话和调用 startTurn 的分支。
 export async function POST(request: Request, { params }: Params) {
   if (!localMutation(request)) {
     return problem("请通过本机网页提交任务。", 403);
   }
   const parts = (await params).parts ?? [];
+  // 带请求体时试连这份草稿配置；不带时检查已保存的全部服务。
   if (parts.length === 1 && parts[0] === "mcp") {
     if (request.body && !request.headers.get("content-type")?.startsWith("application/json")) return problem("请求需要使用 JSON。", 415);
     try {
@@ -157,6 +166,7 @@ export async function POST(request: Request, { params }: Params) {
       return problem("索引失败。请检查仓库和连接设置。", 500);
     }
   }
+  // 取消只触发会话的 AbortController；最终状态由 sessions.ts 写入事件流。
   if (parts.length === 2 && parts[1] === "cancel") {
     const session = await getSession(parts[0]);
     if (!session) return problem("找不到该会话。", 404);
@@ -217,6 +227,7 @@ export async function POST(request: Request, { params }: Params) {
     await startTurn(session, parsed.data.prompt, settings, requestLanguage(request), parsed.data.mode);
     return json({ session: session.info, events: session.events }, 201);
   }
+  // 批准方案只接收方案编号；服务端从自己的事件记录取出内容，并检查这仍是当前待确认的方案。
   if (parts.length === 2 && parts[1] === "plan") {
     const parsed = planApproval.safeParse(raw);
     if (!parsed.success) return problem("方案编号无效。", 400);
@@ -242,6 +253,7 @@ export async function POST(request: Request, { params }: Params) {
   return json({ session: session.info, events: session.events }, 202);
 }
 
+// 删除入口只接受一个会话 ID。是否正在运行、记录要移到哪里，由 sessions.ts 判断。
 export async function DELETE(request: Request, { params }: Params) {
   if (!localMutation(request)) return problem("请通过本机网页删除对话。", 403);
   const parts = (await params).parts ?? [];

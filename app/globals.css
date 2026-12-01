@@ -1,3 +1,4 @@
+/* 颜色、边框和字体集中在根变量里；改这里会影响多个面板。 */
 :root {
   color-scheme: light;
   --ink: #192039;
@@ -24,6 +25,7 @@ h1, h2, p { margin: 0; }
 button { color: inherit; }
 code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, monospace; }
 
+/* 桌面工作台从左到右依次为会话导航、聊天区、执行过程与代码审查。 */
 .workbench {
   display: grid;
   grid-template-columns: 244px minmax(0, 1fr) 330px;
@@ -114,6 +116,7 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 .welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; margin-top: 18px; }
 .demo-link { padding: 4px 8px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
 .demo-link:hover { color: var(--accent); text-decoration: underline; }
+/* 聊天区包含三种内容：用户输入、Markdown 回复，以及可以展开查看结果的工具记录。 */
 .conversation { display: flex; flex-direction: column; gap: 17px; max-width: 760px; padding: 27px 24px; margin: 0 auto; }
 .message { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; align-items: start; }
 .avatar {
@@ -195,6 +198,7 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 .spin { animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* 输入区固定在主面板的底部，消息列表单独滚动。 */
 .composer-area { width: min(100%, 760px); margin: 0 auto; padding: 12px 24px 12px; }
 .composer {
   position: relative; border: 1px solid #dce2f1; border-radius: 16px; background: var(--paper);
@@ -262,6 +266,7 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 .inspector-views button[aria-pressed="true"] { background: var(--accent-light); color: var(--accent); }
 .inspector-content { flex: 1; min-height: 0; padding: 13px; overflow: auto; }
 .execution-content { display: flex; flex-direction: column; overflow: hidden; }
+/* 执行面板把当前目标和时间线分开，长任务运行时可以向上翻看之前的步骤。 */
 .execution-panel { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
 .execution-overview {
   display: grid; gap: 6px; max-height: 55%; overflow: auto; padding: 9px; border: 1px solid var(--line);
@@ -340,6 +345,7 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 .diff-added { background: #e8f6ea; color: #1b6436; }
 .diff-deleted { background: #fdeceb; color: #a03f37; }
 
+/* 设置和项目表单使用原生 dialog，正文可滚动，底部保留操作按钮。 */
 .settings-dialog {
   width: min(540px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0;
   border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 20px 65px #171b4650; color: var(--ink);
@@ -413,6 +419,7 @@ code, pre, .diff-code { font-family: "Cascadia Code", Consolas, ui-monospace, mo
 @media (max-width: 1140px) {
   .workbench { grid-template-columns: 209px minmax(0, 1fr) 270px; }
 }
+/* 屏幕变窄时把右侧面板收为抽屉；更窄时左侧导航也由按钮展开。 */
 @media (max-width: 930px) {
   .workbench { grid-template-columns: 202px minmax(0, 1fr); }
   .inspector {

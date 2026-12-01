@@ -29,6 +29,7 @@ const settingsTabs = [
 
 type SessionResponse = { session: SessionInfo; events: AgentEvent[] };
 
+// 工作台的普通 HTTP 请求都用这个函数；持续接收新事件的连接在 Workbench 里的 EventSource。
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
   const data = await response.json();
@@ -36,6 +37,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return data as T;
 }
 
+// 设置弹窗只拿可展示的字段。已保存的密钥显示为“已有密钥”，用户输入的新密钥单独保存在表单状态里。
 function SettingsDialog({ project, projects, onClose, onSave }: {
   project?: Project; projects: Project[]; onClose: () => void; onSave: (settings: Settings) => void;
 }) {
@@ -74,6 +76,7 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
     return () => controller.abort();
   }, []);
 
+  // 地址或模型改变时，原模型的上下文上限可能不适用，让新模型重新取默认值。
   function change(field: keyof SettingsFields, value: string) {
     setSettings((current) => current ? { ...current, [field]: value,
       contextWindowTokens: (field === "baseUrl" || field === "model") && value !== current[field] ? null : current.contextWindowTokens,
@@ -120,6 +123,7 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
     setSettings((current) => current ? { ...current, langSmith: { ...current.langSmith, ...fields } } : current);
   }
 
+  // 索引操作使用服务器上已保存的设置。dirty 表示表单还有未保存的修改。
   async function repositoryIndex(build: boolean) {
     if (!indexReady || locked || dirty) return;
     setIndexing(true);
@@ -139,6 +143,7 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
     }
   }
 
+  // 检查连接时把当前草稿发给服务器，方便用户先看工具列表，再决定保存哪些工具。
   async function checkMcp(server: McpServerConfig) {
     setWorkingOnExtension(true);
     setError("");
@@ -382,6 +387,7 @@ function SettingsDialog({ project, projects, onClose, onSave }: {
   </dialog>;
 }
 
+// 这里只登记项目路径和测试命令；该会话第一次真正使用仓库时，后端才创建工作目录。
 function ProjectDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (project: Project) => void }) {
   const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -441,6 +447,7 @@ function ProjectDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (
   </dialog>;
 }
 
+// 删除要确认的对象由 session.id 指定，即使有同名聊天也能定位到正确的记录。
 function DeleteConversationDialog({ session, onClose, onDelete }: { session: SessionInfo; onClose: () => void; onDelete: () => void }) {
   const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -483,21 +490,25 @@ function DeleteConversationDialog({ session, onClose, onDelete }: { session: Ses
   </dialog>;
 }
 
+// 侧栏按最近更新时间排列；同一个会话收到新状态时只保留一项。
 function updateList(list: SessionInfo[], info: SessionInfo) {
   return [info, ...list.filter((item) => item.id !== info.id)]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
+// 打开聊天的 HTTP 响应和 SSE 补发的数据可能重叠。用事件 ID 去重并排序，避免一条消息显示两次。
 function mergeEvents(current: AgentEvent[], incoming: AgentEvent[]) {
   const events = new Map(current.map((event) => [event.id, event]));
   for (const event of incoming) events.set(event.id, event);
   return [...events.values()].sort((a, b) => a.id - b.id);
 }
 
+// 侧栏和消息时间按当前语言格式化为 24 小时制的时:分。
 function prettyTime(date: string, language: Language) {
   return new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(date));
 }
 
+// 工具开始时就显示一条活动记录；调用结束后，同一个 callId 的结果会填进这张卡片。
 function ToolActivity({ event, result }: {
   event: Extract<AgentEvent, { type: "tool-start" }>;
   result?: Extract<AgentEvent, { type: "tool-end" }>;
@@ -515,6 +526,7 @@ function ToolActivity({ event, result }: {
   </details>;
 }
 
+// 卡片展示后端保存的安装方案。点确认或取消只回传决定，具体安装由服务器完成。
 function InstallationCard({ event, result, disabled, onDecision }: {
   event: Extract<AgentEvent, { type: "install-request" }>;
   result?: Extract<AgentEvent, { type: "install-result" }>;
@@ -552,6 +564,7 @@ function InstallationCard({ event, result, disabled, onDecision }: {
   </section>;
 }
 
+// 用户输入按纯文本显示；助手回复去掉工具协议标记后交给 Markdown 渲染器。
 function ChatMessage({ event }: { event: Extract<AgentEvent, { type: "user" | "assistant" | "error" }> }) {
   const { language, t } = useLanguage();
   const isUser = event.type === "user";
@@ -576,6 +589,7 @@ function ChatMessage({ event }: { event: Extract<AgentEvent, { type: "user" | "a
   </article>;
 }
 
+// 问题卡片把选项填入输入框，用户还可以修改；方案卡片上的执行按钮提交的是这份方案的 ID。
 function TaskReviewCard({ event, actionable, hasDraft, onChoose, onApprove }: {
   event: Extract<AgentEvent, { type: "task-review" }>;
   actionable: boolean;
@@ -611,10 +625,12 @@ function TaskReviewCard({ event, actionable, hasDraft, onChoose, onApprove }: {
   </section>;
 }
 
+// 补丁按「diff --git」开头切成每文件一段，供右侧按文件过滤显示。
 function diffSections(patch: string) {
   return patch.split(/(?=^diff --git )/m).filter(Boolean);
 }
 
+// 右侧文件列表和补丁正文分开保存。选择文件会过滤显示的 diff，复制按钮复制当前显示的那一部分。
 function DiffView({ patch, files }: { patch: string; files: string[] }) {
   const { t } = useLanguage();
   const [file, setFile] = useState<string | null>(null);
@@ -656,6 +672,7 @@ function DiffView({ patch, files }: { patch: string; files: string[] }) {
   </div>;
 }
 
+// 工作台把当前会话的事件交给聊天区、执行过程和代码审查面板。发送消息从下面的 submitTurn 开始。
 export function Workbench() {
   const { t } = useLanguage();
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -675,6 +692,7 @@ export function Workbench() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<"execution" | "diff">("execution");
   const [configOpen, setConfigOpen] = useState(false);
+  // operation 给页面操作编号，openSession 记录正在看的会话。旧请求晚到或旧订阅仍有消息时，据此避免串到新聊天。
   const operation = useRef(0);
   const openSession = useRef<string | undefined>(undefined);
   const deletedSessions = useRef(new Set<string>());
@@ -693,6 +711,7 @@ export function Workbench() {
   const toolResults = new Map(events.flatMap((event) => event.type === "tool-end" ? [[event.callId, event] as const] : []));
   const installResults = new Map(events.flatMap((event) => event.type === "install-result" ? [[event.requestId, event] as const] : []));
   const pendingReview = pendingTaskReview(events);
+  // 流式回复的多个片段共享 messageId，页面先拼接片段；最终文本到达后，在原位置显示完整回复。
   const partialMessages = new Map<string, { id: number; text: string }>();
   const finalMessages = new Map<string, string>();
   for (const event of events) {
@@ -706,6 +725,7 @@ export function Workbench() {
   }
   const lastEvent = events.at(-1);
 
+  // 初次打开只取会话列表、项目和设置摘要，选择某条会话后才从接口加载它的历史事件。
   useEffect(() => {
     const controller = new AbortController();
     request<{ sessions: SessionInfo[]; projects: Project[]; settings: Settings }>(endpoint, { signal: controller.signal })
@@ -720,6 +740,7 @@ export function Workbench() {
     return () => controller.abort();
   }, []);
 
+  // 切换会话时关闭上一条 SSE 连接。新连接既能收到已有事件，也能收到随后发生的工具和状态更新。
   useEffect(() => {
     if (!id) return;
     const connection = new EventSource(endpoint + "/" + id + "/stream");
@@ -747,6 +768,7 @@ export function Workbench() {
     if (container) container.scrollTop = container.scrollHeight;
   }, [events.length]);
 
+  // 先在浏览器里开一个空白草稿。用户真正发送第一条消息时才会创建后端会话。
   function newChat(projectId?: string) {
     operation.current += 1;
     openSession.current = undefined;
@@ -767,6 +789,7 @@ export function Workbench() {
     if (openSession.current === sessionId) newChat(draftProjectId);
   }
 
+  // 快速切换两条历史对话时，请求可能按相反顺序返回；只有最新的操作可以更新当前视图。
   async function chooseSession(info: SessionInfo) {
     const version = ++operation.current;
     setError("");
@@ -788,6 +811,7 @@ export function Workbench() {
     }
   }
 
+  // 发送入口。首条消息创建会话，后续消息沿用会话 ID，批准方案则走专门的 /plan 接口。
   async function submitTurn(mode: "auto" | "review" | "direct" = "auto", planId?: number) {
     const prompt = input.trim();
     if ((planId === undefined ? !prompt : !id || pendingReview?.id !== planId || Boolean(prompt)) || busy || decidingInstall || status === "running") return;
@@ -820,6 +844,7 @@ export function Workbench() {
     }
   }
 
+  // 取消请求交给服务端的 AbortController；页面通过 SSE 接收最终状态。
   function stop() {
     if (!id) return;
     void request(endpoint + "/" + id + "/cancel", { method: "POST" }).catch((failure: unknown) => {
@@ -827,6 +852,7 @@ export function Workbench() {
     });
   }
 
+  // 同一张安装卡片可能在点确认时收到 SSE 更新，因此把 HTTP 返回的事件也按 ID 合并。
   async function decideInstall(requestId: string, approve: boolean) {
     if (!id || busy || decidingInstall || status === "running") return;
     setDecidingInstall(requestId);

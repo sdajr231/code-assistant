@@ -9,6 +9,7 @@ type AgentTrace = {
   delivery: { accepted: boolean; error?: unknown };
 };
 
+// 启用 LangSmith 时，每一轮建一条根记录；模型、检索和工具调用挂在它下面，方便按步骤查看耗时。
 export function createAgentTrace(settings: LangSmithSettings | undefined, sessionId: string, workspace: WorkspaceKind): AgentTrace | undefined {
   if (!settings?.enabled || !settings.apiKey || !settings.agentId) return;
   const delivery: AgentTrace["delivery"] = { accepted: false };
@@ -20,6 +21,7 @@ export function createAgentTrace(settings: LangSmithSettings | undefined, sessio
     timeout_ms: 5_000,
     callerOptions: { maxRetries: 0 },
     fetchOptions: { redirect: "error" },
+    // 拦截上传响应：只有 /runs/multipart 被确认接收才算成功；403 时区分缺工作区还是权限不足。
     fetchImplementation: async (input, init) => {
       try {
         const response = await fetch(input, init);
@@ -52,10 +54,12 @@ export function createAgentTrace(settings: LangSmithSettings | undefined, sessio
   return { root, delivery };
 }
 
+// 托管 SDK 调用时关闭自动追踪，只由本项目挑选要发送到 LangSmith 的字段。
 export function withoutAutomaticTracing<T>(operation: () => Promise<T>) {
   return withRunTree(new RunTree({ name: "local", project_name: "local", tracingEnabled: false }), operation);
 }
 
+// operation 产生真正的结果，summarize 挑出追踪所需信息。调用方仍能拿到原始结果。
 export async function traceOperation<T>(
   root: RunTree | undefined,
   name: string,
@@ -77,6 +81,7 @@ export async function traceOperation<T>(
   }
 }
 
+// 一次提交本轮的根记录和子步骤，并检查服务端是否确认接收，再向页面报告上传状态。
 export async function uploadAgentTrace(trace: AgentTrace, outcome: RunStatus) {
   const { root, delivery } = trace;
   delivery.accepted = false;

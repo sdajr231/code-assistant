@@ -18,14 +18,17 @@ export const demoFix = {
 };
 
 type CommandResult = { stdout: string; stderr: string; exitCode: number; timedOut: boolean };
+// root 是本次会话实际读写的目录；tests 由项目所有者配置，第一个元素是程序，后面是传给它的参数。
 export type Workspace = { root: string; tests?: [string, ...string[]] };
 
+// Git 和测试进程只继承这里筛选出的环境变量。子进程仍以启动服务的本机用户身份运行。
 const commandEnv: NodeJS.ProcessEnv = { NODE_ENV: "test", ...Object.fromEntries(
   Object.entries(process.env).filter(([key]) =>
     /^(path|pathext|systemroot|windir|comspec|temp|tmp|home|userprofile|appdata|localappdata|lang|lc_all)$/i.test(key),
   ),
 ) };
 
+// 直接执行程序和参数数组，收集输出、退出码及超时状态。用户停止任务时，取消信号也传给子进程。
 async function command(
   cwd: string, argv: [string, ...string[]], timeout = 15_000, signal?: AbortSignal,
 ): Promise<CommandResult> {
@@ -42,6 +45,7 @@ async function command(
   });
 }
 
+// 应用自己发起的 Git 命令统一使用空 hooks 目录，避免读写工作区时意外触发仓库钩子。
 async function git(root: string, args: string[], allowFailure = false) {
   const result = await command(root, ["git", "-c", "core.hooksPath=" + emptyHooks, ...args]);
   if (!allowFailure && result.exitCode !== 0) {
@@ -52,6 +56,7 @@ async function git(root: string, args: string[], allowFailure = false) {
 
 let demoPreparation: Promise<void> | undefined;
 
+// 首次试用时创建一个小 Git 仓库，里面有一个会丢掉空字符串的函数和两个可实际执行的测试。
 async function prepareDemo() {
   await mkdir(demoRoot, { recursive: true });
   if (await isGitRepository(await realpath(demoRoot))) return;
@@ -83,6 +88,7 @@ async function prepareDemo() {
   await git(demoRoot, ["-c", "user.name=Agent Demo", "-c", "user.email=demo@example.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "Add starter example"]);
 }
 
+// Git 会向上查找仓库。这里还要比对仓库根目录，否则普通子目录也可能被当成独立仓库。
 export async function isGitRepository(root: string) {
   const top = await git(root, ["rev-parse", "--show-toplevel"], true);
   if (top.exitCode !== 0 || path.relative(root, await realpath(top.stdout.trim()))) return false;
@@ -106,6 +112,7 @@ async function copyProjectFolder(source: string, target: string, signal?: AbortS
   }
 }
 
+// 普通文件夹也需要比较修改前后：在临时副本中建立 Git 基线，完成后再把它移到会话目录。
 async function createFolderSnapshot(source: string, root: string, signal?: AbortSignal) {
   const temporary = await mkdtemp(path.join(path.dirname(root), ".folder-"));
   try {
@@ -121,6 +128,7 @@ async function createFolderSnapshot(source: string, root: string, signal?: Abort
   }
 }
 
+// 为每条仓库会话创建独立的代码目录。Git 项目从 HEAD 检出 worktree；同一会话的后续轮次继续使用这个目录。
 export async function openWorkspace(kind: WorkspaceKind, id: string, repository?: RepositorySettings, signal?: AbortSignal): Promise<Workspace | undefined> {
   const source = kind === "demo" ? demoRoot : repository?.repositoryPath;
   if (!source) return;
@@ -145,6 +153,7 @@ export async function openWorkspace(kind: WorkspaceKind, id: string, repository?
   return { root, tests };
 }
 
+// 工具对外使用斜杠分隔的相对路径。逐段过滤内部目录、环境密钥文件等内容。
 function permitted(relative: string) {
   return relative.split("/").every((segment) => {
     const name = segment.toLowerCase();
@@ -159,6 +168,7 @@ function inside(root: string, file: string) {
   return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
 }
 
+// 逐级检查实际路径和符号链接。创建新文件时目标可能还不存在，所以也检查它已经存在的父目录。
 export async function filePath(root: string, relative: string) {
   if (!permitted(relative)) throw new Error("文件路径超出允许范围。");
   const file = path.resolve(root, ...relative.split("/"));
@@ -186,12 +196,14 @@ export async function textFile(root: string, relative: string) {
   return data;
 }
 
+// 同一个仓库的多个 worktree 共用 Git 数据目录。RAG 用它识别仓库，再用提交号区分代码版本。
 export async function repositoryRevision(root: string) {
   const commonDir = await git(root, ["rev-parse", "--git-common-dir"]);
   const commit = await git(root, ["rev-parse", "--verify", "HEAD"]);
   return { gitDirectory: await realpath(path.resolve(root, commonDir.stdout.trim())), commit: commit.stdout.trim() };
 }
 
+// 从指定提交读取代码内容，并保留路径；检索索引只覆盖已提交、符合类型和大小限制的文件。
 export async function* repositoryIndexFiles(root: string, commit: string, signal: AbortSignal) {
   const result = await git(root, ["ls-tree", "-r", "--name-only", "-z", commit]);
   const eligible = result.stdout.split("\x00").filter((file) => permitted(file)
@@ -215,6 +227,7 @@ async function files(root: string) {
   return [...new Set(result.stdout.split("\x00").filter((file) => file && permitted(file)))];
 }
 
+// 创建文件用独占写入保护已有内容；修改文件先写临时文件，再用 rename 一次替换。
 async function saveFile(root: string, relative: string, content: string, create: boolean) {
   const file = await filePath(root, relative);
   await mkdir(path.dirname(file), { recursive: true });
@@ -236,6 +249,7 @@ async function saveFile(root: string, relative: string, content: string, create:
   return relative;
 }
 
+// 审查面板既要显示已跟踪文件的修改，也要显示新文件。普通 git diff 不包含未跟踪文件，所以分开收集。
 export async function getPatch(workspace: Workspace) {
   const flags = ["--no-ext-diff", "--no-textconv", "--no-color"];
   const changed = await git(workspace.root, ["diff", ...flags, "--name-only", "-z", "HEAD", "--"]);
@@ -248,6 +262,7 @@ export async function getPatch(workspace: Workspace) {
     const result = await git(workspace.root, ["diff", ...flags, "--no-index", "--", "/dev/null", file], true);
     if (result.exitCode <= 1) newPatches.push(result.stdout);
   }
+  // 文件列表包含全部选中的改动路径；预览正文最多收录 25 个未跟踪文件，合并后最多保留 100,000 个字符。
   return { patch: [diff.stdout, ...newPatches].join("").slice(0, 100_000), files: [...changedFiles, ...additions] };
 }
 
@@ -257,6 +272,7 @@ const readSectionSchema = z.strictObject({
   lines: z.number().int().min(1).max(150).default(100),
 });
 
+// 外部参数的起始行从 1 开始；读取后补回原文件行号，便于引用和继续读取。
 async function readSection(root: string, section: z.output<typeof readSectionSchema>, limit: number) {
   const { path, start, lines } = section;
   const content = await textFile(root, path);
@@ -266,6 +282,7 @@ async function readSection(root: string, section: z.output<typeof readSectionSch
   return excerpt.length > limit ? excerpt.slice(0, limit - notice.length) + notice : excerpt;
 }
 
+// 每个工具的参数都在这里声明。model.ts 把这些规则发给模型，useTool 在执行前按同一规则检查参数。
 export const toolSchemas = {
   list_files: z.strictObject({ prefix: z.string().max(200).default("") }),
   search_files: z.strictObject({ query: z.string().min(1).max(160), prefix: z.string().max(200).default("") }),
@@ -288,6 +305,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   run_tests: "Run the test command configured by the workspace owner.",
 };
 
+// 内置工具的执行入口。先检查取消信号，再按工具名调用相应的文件或测试操作。
 export async function useTool(workspace: Workspace, tool: ToolName, input: unknown, signal: AbortSignal): Promise<{ text: string; ok: boolean }> {
   signal.throwIfAborted();
   const root = workspace.root;
@@ -303,6 +321,7 @@ export async function useTool(workspace: Workspace, tool: ToolName, input: unkno
       const candidates = (await files(root)).filter((file) => file.startsWith(prefix));
       const pathHits = candidates.filter((name) => name.toLowerCase().includes(needle)).slice(0, 12);
       const hits: string[] = [];
+      // 分批并行读文件，控制同时打开的文件数量；命中结果足够时提前结束。
       const visible = candidates.slice(0, 3000);
       for (let offset = 0; offset < visible.length && hits.length < 35; offset += 16) {
         signal.throwIfAborted();
@@ -340,6 +359,7 @@ export async function useTool(workspace: Workspace, tool: ToolName, input: unkno
       const { path, before, after } = toolSchemas[tool].parse(input);
       const previous = await textFile(root, path);
       const matches = previous.split(before);
+      // before 在文件里必须恰好出现一次，避免同一段文字出现在多处时改错位置。
       if (matches.length !== 2) throw new Error("替换内容需要在文件中准确匹配一次。");
       await saveFile(root, path, matches.join(after), false);
       return { text: "已修改 " + path, ok: true };
@@ -351,6 +371,7 @@ export async function useTool(workspace: Workspace, tool: ToolName, input: unkno
     }
     case "run_tests": {
       toolSchemas[tool].parse(input);
+      // 测试命令来自项目设置；返回结果包含退出码和末尾日志，下一轮模型可以据此修订。
       if (!workspace.tests) return { text: "此仓库尚未配置测试命令。", ok: false };
       const result = await command(root, workspace.tests, 60_000, signal);
       const output = [result.stdout, result.stderr].filter(Boolean).join("\n");

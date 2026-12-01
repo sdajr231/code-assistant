@@ -12,6 +12,7 @@ const defaultBaseUrl = "https://api.deepseek.com/v1";
 export type ModelSettings = Pick<SettingsFields, "baseUrl" | "model"> & { apiKey: string };
 export type RepositorySettings = { repositoryPath: string; testCommand: string; kind?: "git" | "folder" };
 export type LangSmithSettings = z.infer<typeof langSmithSettings>;
+// 服务端运行所需的配置包含密钥。发送到网页前，通过 toSettingsView 转成可展示的字段。
 export type RuntimeSettings = SettingsFields & {
   apiKey: string; databaseUrl: string; embeddingsApiKey: string; langSmith: LangSmithSettings;
   mcpServers: McpServerConfig[]; projectSkillsEnabled: boolean;
@@ -53,6 +54,7 @@ const mcpServers = z.array(z.discriminatedUnion("transport", [
 
 const contextWindowTokens = z.number().int().positive().nullable();
 
+// 这份 Schema 用来读取磁盘中的设置；新增配置项有默认值，旧设置文件也能继续加载。
 const storedSettings = z.object({
   baseUrl: z.string(),
   model: z.string(),
@@ -69,6 +71,7 @@ const storedSettings = z.object({
   projectSkillsEnabled: z.boolean().default(true),
 });
 
+// 网页保存时提交这份格式。密钥输入框另有清除开关，用来区分留空沿用和主动清除。
 const settingsInput = z.object({
   baseUrl: z.string().trim().max(2000),
   model: z.string().trim().max(200),
@@ -96,6 +99,7 @@ const settingsInput = z.object({
 
 const command = z.tuple([z.string().trim().min(1)]).rest(z.string());
 
+// 测试命令以 JSON 数组保存，例如 ["node", "--test"]。数组第一项是可执行程序，其余为参数。
 export function parseTestCommand(value: string) {
   if (!value) return undefined;
   try {
@@ -105,6 +109,7 @@ export function parseTestCommand(value: string) {
   }
 }
 
+// 还没有设置文件时，仓库路径和测试命令可从启动环境变量读取。
 export function environmentRepository(): RepositorySettings {
   return {
     repositoryPath: process.env.AGENT_REPO_PATH || "",
@@ -112,6 +117,7 @@ export function environmentRepository(): RepositorySettings {
   };
 }
 
+// 本地设置文件优先；首次启动还没有该文件时，从环境变量和默认值组装配置。
 export async function readSettings(): Promise<RuntimeSettings> {
   const stored = await readFile(settingsFile, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -138,6 +144,7 @@ export function settingsSummary(settings: RuntimeSettings): Settings {
   return { model: settings.model || null, contextLimit: resolveContextLimit(settings.baseUrl, settings.model, settings.contextWindowTokens) };
 }
 
+// 页面需要知道是否已经配置密钥。这里仅返回对应的布尔值，密钥和数据库连接串留在后端。
 function toSettingsView(settings: RuntimeSettings): SettingsView {
   const { apiKey, databaseUrl, embeddingsApiKey, langSmith, baseUrl, model, embeddingsBaseUrl, embeddingsModel } = settings;
   const { apiKey: tracingKey, ...tracingFields } = langSmith;
@@ -177,12 +184,14 @@ function apiUrl(value: string) {
 
 const saveState = globalThis as typeof globalThis & { localCodingSettingsWrite?: Promise<unknown> };
 
+// 网页保存和对话安装 MCP 都可能改设置，用同一条 Promise 队列依次完成读取、修改和写入。
 function queueSettingsWrite<T>(write: () => Promise<T>) {
   const pending = (saveState.localCodingSettingsWrite ?? Promise.resolve()).then(write);
   saveState.localCodingSettingsWrite = pending.catch(() => undefined);
   return pending;
 }
 
+// 先把完整配置写到同目录下的临时文件，再改名替换正式文件。
 async function persistSettings(settings: RuntimeSettings) {
   await mkdir(dataRoot, { recursive: true });
   const temp = path.join(dataRoot, "settings-" + randomUUID() + ".tmp");
@@ -206,6 +215,7 @@ export function addMcpServer(server: McpServerConfig, signal: AbortSignal) {
   });
 }
 
+// 留空表示沿用已保存的密钥；只有勾选清除才真正删掉。
 function savedSecret(previous: string, supplied: string, clear: boolean) {
   return supplied || (clear ? "" : previous);
 }
@@ -227,6 +237,7 @@ function updateLangSmith(previous: LangSmithSettings, input: z.infer<typeof sett
   return { ...fields, apiKey: saved };
 }
 
+// 更换服务来源时，要求用户明确提供或清除密钥，避免旧密钥被自动发给新服务。
 function protectServiceKey(previousUrl: string, nextUrl: string, previousKey: string, newKey: string, clear: boolean, service: string) {
   const previousOrigin = URL.canParse(previousUrl) ? new URL(previousUrl).origin : null;
   const nextOrigin = nextUrl ? new URL(nextUrl).origin : null;
@@ -235,6 +246,7 @@ function protectServiceKey(previousUrl: string, nextUrl: string, previousKey: st
   }
 }
 
+// 先校验表单，再与已保存的设置合并；这也是兼容旧客户端缺省字段的位置。
 export function saveSettings(input: unknown) {
   return queueSettingsWrite(async () => {
     const parsed = settingsInput.safeParse(input);

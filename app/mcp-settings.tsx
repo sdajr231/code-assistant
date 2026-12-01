@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useLanguage } from "./language";
 import type { McpServerCheck, McpServerConfig } from "@/lib/types";
 
+// 一个输入框对应一个命令参数或环境变量名，含空格的值也会作为同一项传给后端。
 function ParameterList({ label, values, limit, multiline = false, onChange }: {
   label: string; values: string[]; limit: number; multiline?: boolean; onChange: (values: string[]) => void;
 }) {
@@ -27,6 +28,7 @@ function ParameterList({ label, values, limit, multiline = false, onChange }: {
   </div>;
 }
 
+// 表单编辑的是待保存的服务配置。检查连接可以先预览服务提供的工具，再决定开放哪些。
 export function McpSettings({ servers, locked, onChange, onCheck }: {
   servers: McpServerConfig[]; locked: boolean;
   onChange: (servers: McpServerConfig[]) => void;
@@ -36,17 +38,20 @@ export function McpSettings({ servers, locked, onChange, onCheck }: {
   const [checks, setChecks] = useState<Record<number, McpServerCheck | undefined>>({});
   const [checking, setChecking] = useState<number | null>(null);
 
+  // 连接参数一旦改变，旧的工具检查结果可能已失效；仅更改勾选项时仍可沿用该结果。
   function edit(index: number, next: McpServerConfig, keepTools = false) {
     onChange(servers.map((server, i) => i === index ? next : server));
     if (!keepTools) setChecks((current) => ({ ...current, [index]: undefined }));
   }
 
+  // 新服务默认 HTTP 方式，名称自动取不重复的 mcp-序号。
   function add() {
     let number = 1;
     while (servers.some(({ id }) => id === `mcp-${number}`)) number++;
     onChange([...servers, { id: `mcp-${number}`, tools: [], transport: "http", url: "" }]);
   }
 
+  // 检查连接把当前草稿发给后端试连，结果只留在本页；保存设置后才对会话生效。
   async function check(index: number, server: McpServerConfig) {
     if (locked) return;
     setChecking(index);
@@ -71,6 +76,7 @@ export function McpSettings({ servers, locked, onChange, onCheck }: {
     {servers.length === 0 ? <p className="extension-empty">{t("还没有连接 MCP 服务。有服务网址或启动命令时，点「添加服务」。")}</p> : null}
     {servers.map((server, index) => {
       const result = checks[index];
+      // 候选工具来自最近一次检查；已保存的勾选即使不在候选里也保留，「*」表示开放全部。
       const tools = [...new Set([...(result?.tools ?? []).map(({ name }) => name), ...server.tools.filter((name) => name !== "*")])];
       const allTools = server.tools.includes("*");
       const label = server.id || t("服务") + " " + (index + 1);

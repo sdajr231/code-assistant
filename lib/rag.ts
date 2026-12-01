@@ -6,6 +6,7 @@ import type { RepositoryIndex } from "./types";
 import { repositoryIndexFiles, repositoryRevision } from "./workspace";
 import { withoutAutomaticTracing } from "./tracing";
 
+// 索引保存文件路径、起始行、原文和向量；命中后可以带着出处把这段代码交给模型。
 type SourceChunk = { file: string; line: number; content: string };
 type IndexedChunk = SourceChunk & { embedding: number[] };
 const chunkLimit = 700;
@@ -35,6 +36,7 @@ function embeddings(settings: RuntimeSettings) {
   });
 }
 
+// 每次操作单独建连接，用完即关；连接和查询都设超时，避免拖住会话。
 async function withDatabase<T>(url: string, run: (client: Client) => Promise<T>) {
   const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000, query_timeout: 30_000 });
   try {
@@ -45,6 +47,7 @@ async function withDatabase<T>(url: string, run: (client: Client) => Promise<T>)
   }
 }
 
+// 索引绑定仓库、提交和向量模型配置。切换提交或向量服务后，会查询另一个索引。
 async function keyFor(root: string, settings: RuntimeSettings) {
   const { gitDirectory, commit } = await repositoryRevision(root);
   const key = createHash("sha256").update(JSON.stringify([
@@ -53,6 +56,7 @@ async function keyFor(root: string, settings: RuntimeSettings) {
   return { key, commit };
 }
 
+// 按字符切分源码，尽量在换行处分段。相邻片段保留重叠文本，并跟踪起始行以便定位。
 function* splitSource(file: string, text: string) {
   let line = 1;
   let from = 0;
@@ -73,6 +77,7 @@ function missingTable(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && error.code === "42P01";
 }
 
+// 设置页用它显示当前提交的索引状态；数据库还没有建表时返回空结果。
 export async function indexStatus(settings: RuntimeSettings): Promise<RepositoryIndex | null> {
   if (!canIndex(settings)) return null;
   const { key } = await keyFor(settings.repositoryPath, settings);
@@ -89,8 +94,10 @@ export async function indexStatus(settings: RuntimeSettings): Promise<Repository
   }
 }
 
+// 同一进程只允许一个索引任务，防止并发重建互相覆盖。
 const indexing = globalThis as typeof globalThis & { codingAgentIndexInProgress?: boolean };
 
+// 建索引分两步：先为已提交的源码片段批量生成向量，再把向量和元数据一起写进数据库。
 export async function buildRepositoryIndex(settings: RuntimeSettings, signal: AbortSignal): Promise<RepositoryIndex> {
   if (!canIndex(settings)) throw new RepositoryIndexError("请先选择索引项目，并保存 PostgreSQL 连接串、向量 API 地址和向量模型。");
   if (indexing.codingAgentIndexInProgress) throw new RepositoryIndexError("已有索引任务正在运行。");
@@ -113,6 +120,7 @@ export async function buildRepositoryIndex(settings: RuntimeSettings, signal: Ab
 
     const model = embeddings(settings);
     const vectors: number[][] = [];
+    // 每批返回的向量要能与输入片段一一对应；维度不一致时中止，避免写入无法互相比较的数据。
     for (let offset = 0; offset < chunks.length; offset += 24) {
       signal.throwIfAborted();
       const batch = chunks.slice(offset, offset + 24);
@@ -128,6 +136,7 @@ export async function buildRepositoryIndex(settings: RuntimeSettings, signal: Ab
     const metadata = { commit, files: fileNames.size, chunks: chunks.length, indexedAt: new Date().toISOString() };
     await withDatabase(settings.databaseUrl, async (db) => {
       await db.query("BEGIN");
+      // 索引元数据和片段一起提交事务，防止重建失败后读到只更新了一半的索引。
       try {
         await db.query(`CREATE TABLE IF NOT EXISTS ${indexTable} (
           index_key text PRIMARY KEY, commit_sha text NOT NULL, files integer NOT NULL,
@@ -167,6 +176,7 @@ export async function buildRepositoryIndex(settings: RuntimeSettings, signal: Ab
   }
 }
 
+// 余弦相似度衡量两个向量的方向接近程度，供后面按相关性排序。
 function similarity(left: number[], right: number[]) {
   if (left.length !== right.length) return -1;
   let product = 0, leftNorm = 0, rightNorm = 0;
@@ -178,6 +188,7 @@ function similarity(left: number[], right: number[]) {
   return product / Math.sqrt(leftNorm * rightNorm) || 0;
 }
 
+// 把用户问题转换成向量，在应用内与当前提交的片段逐个比较，最多返回五段原文及位置。
 export async function retrieveRepositoryContext(settings: RuntimeSettings, root: string, prompt: string, signal: AbortSignal) {
   if (!canIndex(settings)) return [];
   const { key } = await keyFor(root, settings);

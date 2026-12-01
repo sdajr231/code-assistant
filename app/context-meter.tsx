@@ -3,15 +3,18 @@
 import { useLanguage } from "./language";
 import type { ContextUsage } from "@/lib/types";
 
+// 输入框旁的小表只描述最近一次模型请求的用量；usage 中同时保存了当次请求使用的模型上限。
 export function ContextMeter({ usage, limit, onConfigure }: {
   usage?: ContextUsage; limit: number | null; onConfigure: () => void;
 }) {
   const { language, t } = useLanguage();
   const numbers = new Intl.NumberFormat(language);
+  // 有用量记录时以该次请求保存的上限为准；还没有用量时显示设置里的上限。
   const windowTokens = usage ? usage.limitTokens : limit;
   const used = usage ? usage.inputTokens + (usage.outputTokens ?? 0) : undefined;
   const ratio = windowTokens && used !== undefined ? Math.min(100, used / windowTokens * 100) : undefined;
   const percent = ratio === undefined ? undefined : String(Math.floor(ratio * 10) / 10) + "%";
+  // 进度条最多画满 100%，详情仍保留剩余量的正负号，可以显示估算超出了多少 Token。
   const headroom = windowTokens && used !== undefined ? windowTokens - used : undefined;
 
   return <details className="context-meter">

@@ -12,10 +12,12 @@ type RemoteTool = { definition: ModelTool; label: string; execute: (input: unkno
 const schemaOptions = { strict: false, validateFormats: false, addUsedSchema: false };
 const draft7 = new Ajv(schemaOptions);
 const draft2020 = new Ajv2020(schemaOptions);
+// 工具数量和 Schema 字符预算限制发给模型的定义体积；超出的工具本轮不开放。
 const toolLimit = 24;
 const perToolSchemaLimit = 8_000;
 const schemaBudget = 32_000;
 
+// 不同服务可能都提供名为 search 的工具。发给模型的名称加服务 ID，调用服务器时仍用原始工具名。
 function modelName(id: string, name: string) {
   const prefix = "mcp__" + id + "__";
   if (/^[A-Za-z0-9_-]+$/.test(name) && prefix.length + name.length <= 64) return prefix + name;
@@ -24,6 +26,7 @@ function modelName(id: string, name: string) {
   return prefix + short + "_" + digest;
 }
 
+// stdio 在本机启动程序，HTTP 则连接远程地址。令牌在服务端从指定环境变量读取。
 function transportFor(config: McpServerConfig) {
   if (config.transport === "stdio") {
     const env = getDefaultEnvironment();
@@ -35,6 +38,7 @@ function transportFor(config: McpServerConfig) {
   }
   const token = config.tokenEnv ? process.env[config.tokenEnv] : undefined;
   if (config.tokenEnv && !token) throw new Error("启动环境中没有设置「" + config.tokenEnv + "」。");
+  // redirect 设为 error，避免认证头被转发到其他地址；DELETE 用于结束会话，超时更短。
   return new StreamableHTTPClientTransport(new URL(config.url), {
     requestInit: { headers: token ? { Authorization: "Bearer " + token } : {}, redirect: "error" },
     fetch: (input, init) => {
@@ -44,6 +48,7 @@ function transportFor(config: McpServerConfig) {
   });
 }
 
+// 连接与列举工具共用一个截止时间。单个服务不可用时，返回该服务的检查结果，其他连接仍可继续。
 async function connect(config: McpServerConfig, signal: AbortSignal, timeout: number) {
   const check: McpServerCheck = { id: config.id, tools: [] };
   let transport: ReturnType<typeof transportFor>;
@@ -74,6 +79,7 @@ async function connect(config: McpServerConfig, signal: AbortSignal, timeout: nu
   }
 }
 
+// 把远程工具包装成 Agent 能调用的函数。执行前按服务声明的 Schema 校验参数，结果整理为可回填的文本。
 function remoteTool(client: Client, id: string, tool: McpTool, validate: ValidateFunction, parameters: Record<string, unknown>): RemoteTool {
   const label = "MCP · " + id + "/" + tool.name;
   return {
@@ -90,6 +96,7 @@ function remoteTool(client: Client, id: string, tool: McpTool, validate: Validat
         const result = await client.callTool({ name: tool.name, arguments: input as Record<string, unknown> }, {
           signal, timeout: 30_000, toolDefinition: tool,
         });
+        // 文本、资源和结构化数据合并为一段文字；超过一万字符时截断，避免占满上下文。
         const content = result.content.map((item) => {
           if (item.type === "text") return item.text;
           if (item.type === "resource" && "text" in item.resource) return item.resource.text;
@@ -106,6 +113,7 @@ function remoteTool(client: Client, id: string, tool: McpTool, validate: Validat
   };
 }
 
+// 发现工具和启用工具分开处理：检查页可以列出候选，本轮只有通过白名单和容量检查的工具会交给模型。
 export async function openMcpTools(configs: McpServerConfig[], signal: AbortSignal, inspect = false, timeout = 12_000) {
   const connections = await Promise.all(configs.filter(({ tools }) => inspect || tools.length > 0).map((config) => connect(config, signal, timeout)));
   const tools = new Map<string, RemoteTool>();
@@ -122,6 +130,7 @@ export async function openMcpTools(configs: McpServerConfig[], signal: AbortSign
       const size = JSON.stringify(parameters).length;
       if (size > perToolSchemaLimit || size > remaining) continue;
       try {
+        // 按工具声明的 JSON Schema 版本选择校验器。无法编译的工具会被跳过。
         const validator = typeof $schema === "string" && $schema.includes("2020-12") ? draft2020 : draft7;
         const validate = validator.compile(tool.inputSchema);
         const remote = remoteTool(client, config.id, tool, validate, parameters);

@@ -9,11 +9,13 @@ import { demoFix, toolDescriptions, toolSchemas, type ToolName } from "./workspa
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ModelTool = { type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } };
 export type ToolResult = { text: string; ok: boolean };
+// Dialogue 是应用内部的消息格式。工具请求带调用 ID，工具回复用同一 ID 指明自己回答的是哪次调用。
 export type Dialogue =
   | { role: "system" | "user" | "assistant"; content: string }
   | { role: "assistant"; content: string | null; tool_calls: ToolCall[]; reasoning_content?: string }
   | { role: "tool"; content: string; tool_call_id: string };
 
+// 由同一套 Zod 定义生成模型可见的参数说明，真正执行时 workspace.ts 会再次校验输入。
 export const workspaceModelTools: ModelTool[] = (Object.keys(toolSchemas) as ToolName[]).map((name) => ({
   type: "function" as const,
   function: {
@@ -23,6 +25,7 @@ export const workspaceModelTools: ModelTool[] = (Object.keys(toolSchemas) as Too
   },
 }));
 
+// 把内部消息转成 LangChain 的消息对象，在模型请求里保留各条消息的角色和工具调用关系。
 function langChainMessage(message: Dialogue) {
   if (message.role === "system") return new SystemMessage(message.content);
   if (message.role === "user") return new HumanMessage(message.content);
@@ -38,6 +41,7 @@ function langChainMessage(message: Dialogue) {
   return new AIMessage(message.content);
 }
 
+// 向模型发一次流式请求。普通文本通过 onText 逐段交给界面，完整的工具调用返回给 executeTurn 执行。
 export async function askModel(
   messages: Dialogue[],
   tools: ModelTool[],
@@ -51,12 +55,14 @@ export async function askModel(
   const endpoint = new URL(baseUrl);
   if (!["https:", "http:"].includes(endpoint.protocol)) throw new Error("模型服务地址需要使用 HTTP 或 HTTPS。");
   const deepSeek = endpoint.hostname === "api.deepseek.com";
+  // DeepSeek 在连续工具调用中需要回传先前的 reasoning_content；这里按调用 ID 保存对应关系。
   const reasoningByCall = new Map<string, string>();
   for (const message of messages) {
     if (message.role === "assistant" && "tool_calls" in message && message.reasoning_content) {
       for (const call of message.tool_calls) reasoningByCall.set(call.id, message.reasoning_content);
     }
   }
+  // 自定义 fetch：没有密钥时去掉认证头；DeepSeek 请求体按调用 ID 补回 reasoning_content。
   const configuration = {
     baseURL: baseUrl,
     fetch: ((input, init) => {
@@ -77,6 +83,7 @@ export async function askModel(
       return fetch(input, { ...init, body, headers, redirect: "error" });
     }) as typeof fetch,
   };
+  // 只对已确认支持的服务请求流式用量统计，其他兼容接口仍能走普通流式回复。
   const streamUsage = deepSeek || endpoint.hostname === "api.openai.com";
   const options = { model, apiKey: apiKey || "local", configuration, maxRetries: 0, timeout: 90_000, streamUsage };
   const client = deepSeek ? new ChatDeepSeek(options) : new ChatOpenAICompletions(options);
@@ -91,6 +98,7 @@ export async function askModel(
   }
   let reply: AIMessageChunk | undefined;
   try {
+    // 正文边接收边展示；工具名称和参数可能横跨多个分片，要先合并完整响应才能交给执行器。
     const stream = await runner.stream(messages.map(langChainMessage), { signal: providerSignal });
     for await (const chunk of stream) {
       reply = reply ? reply.concat(chunk) : chunk;
@@ -128,7 +136,9 @@ export async function askModel(
 
 type CallTool = (tool: ToolName, input: unknown) => Promise<boolean>;
 
+// 内置演示走预设步骤，但调用的读文件、写文件和测试工具与正常会话相同。
 export async function runDemo(prompt: string, call: CallTool) {
+  // 按关键词把演示请求分到修复、建文件、介绍仓库三条预设路径。
   const wantsFix = /修复|修一下|帮我改|改掉|修改|fix|patch/i.test(prompt);
   const wantsFile = /新建|添加|创建|写一个|create/i.test(prompt);
   const wantsRepo = /仓库|代码|测试|去重|空字符串|list utils|repository|\b(?:repo|code|tests?|deduplication)\b/i.test(prompt);
